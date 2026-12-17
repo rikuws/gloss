@@ -88,6 +88,15 @@ test('usage errors are reported with exit code 2', async () => {
   assert.equal((await run(r.dir, 'annotate', 'add', 'nope.ts:1', '-m', 'x')).code, 2);
   assert.equal((await run(r.dir, 'annotate', 'add', 'src/m.ts', '-m', 'x')).code, 2);
   assert.equal((await run(r.dir, 'frobnicate')).code, 2);
+  // A mistyped value is said, not read as "nothing found" or written to the log.
+  const a = await runJson(r.dir, 'annotate', 'add', 'src/m.ts:1', '-m', 'x');
+  const bogus = await run(r.dir, 'annotate', 'list', '--status', 'bogus');
+  assert.deepEqual([bogus.code, bogus.out], [2, '']);
+  assert.match(bogus.err, /open, resolved, all/);
+  assert.equal((await run(r.dir, 'annotate', 'reply', a.id, '-m', '   ')).code, 2);
+  assert.equal((await runJson(r.dir, 'annotate', 'list'))[0].item.replies.length, 0);
+  assert.equal((await run(r.dir, 'blame', 'nope.ts')).code, 2);
+  assert.equal((await run(r.dir, 'diff', 'open', 'HEAD', '--port', 'abc', '--no-browser')).code, 2);
 });
 
 test('torn final line in the log is skipped, not fatal', () => {

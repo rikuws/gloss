@@ -18,7 +18,7 @@ import { BLAME_REF, mergeNoteLines, readNote } from './notes.ts';
 import { redact } from './redact.ts';
 import { WORKTREE, type Actor } from './schema.ts';
 import { newId, storeDir } from './store.ts';
-import type { Workspace } from './workspace.ts';
+import { UsageError, type Workspace } from './workspace.ts';
 
 /** The tree with nothing in it, to diff a first commit against. Asked of git: its name depends on the repository's hash. */
 const emptyTree = (ws: Workspace) => git(ws.repo.root, ['hash-object', '-t', 'tree', '--stdin'], '').trim();
@@ -201,7 +201,8 @@ export function blameFile(ws: Workspace, file: string, contents?: string): Blame
   const result: BlameLine[] = [];
   if (out === null) {
     // Not in HEAD (new file) or no commits yet: every line is uncommitted.
-    const text = contents ?? readAt(ws.repo, WORKTREE, path) ?? '';
+    const text = contents ?? readAt(ws.repo, WORKTREE, path);
+    if (text === null) throw new UsageError(`${path} does not exist in the working tree`);
     splitLines(text).forEach((t, i) => result.push({ line: i + 1, text: t, commit: null, origLine: i + 1, origPath: path }));
   }
   const filenames = new Map<string, string>();
