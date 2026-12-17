@@ -47,7 +47,7 @@ impl AgentKind {
         }
     }
 
-    fn of_actor(name: &str) -> Option<Self> {
+    pub fn of_actor(name: &str) -> Option<Self> {
         let n = name.to_ascii_lowercase();
         if n.contains("copilot") {
             Some(AgentKind::Copilot)

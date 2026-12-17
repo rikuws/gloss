@@ -132,6 +132,24 @@ export function isRepoRelativePath(path: string): boolean {
   return path.split('/').every((part) => part !== '' && part !== '.' && part !== '..');
 }
 
+/**
+ * A revision as the log stores it: `WORKTREE`, a sha, or a ref expression such as `HEAD~1`.
+ * Revisions are handed to git, so one may not look like an option (leading `-`), hold
+ * whitespace or control characters (it is also a line of `cat-file --batch` input), or
+ * contain `:` (which would turn `<rev>:<path>` into a different object name).
+ */
+export function isSafeRev(rev: unknown): rev is string {
+  return typeof rev === 'string' && rev.length > 0 && rev.length <= 255 && !rev.startsWith('-') && !/[\s:\p{Cc}]/u.test(rev);
+}
+
+function isStrings(x: unknown): x is string[] {
+  return Array.isArray(x) && x.every((item) => typeof item === 'string');
+}
+
+function isRevRange(x: unknown): boolean {
+  return isObj(x) && isSafeRev(x.from) && isSafeRev(x.to);
+}
+
 /** Ids end up in URLs and on command lines: letters, digits, `_`, `-`, `.` and `:` only. */
 export function isPlainId(id: unknown): id is string {
   return typeof id === 'string' && id.length <= 200 && /^[A-Za-z0-9_.:-]+$/.test(id);
@@ -142,11 +160,11 @@ export function validateAnchor(a: unknown): asserts a is Anchor {
   req(typeof a.path === 'string' && a.path.length > 0, 'anchor.path required');
   req(isRepoRelativePath(a.path), 'anchor.path must be a normalized repository-relative path');
   req(a.side === 'old' || a.side === 'new', 'anchor.side must be old|new');
-  req(typeof a.rev === 'string' && a.rev.length > 0, 'anchor.rev required');
+  req(isSafeRev(a.rev), 'anchor.rev must be a plain revision');
   req(Number.isInteger(a.startLine) && (a.startLine as number) >= 1, 'anchor.startLine must be >= 1');
   req(Number.isInteger(a.endLine) && (a.endLine as number) >= (a.startLine as number), 'anchor.endLine must be >= startLine');
   const s = a.snapshot;
-  req(isObj(s) && Array.isArray(s.lines) && Array.isArray(s.before) && Array.isArray(s.after) && typeof s.hash === 'string',
+  req(isObj(s) && isStrings(s.lines) && isStrings(s.before) && isStrings(s.after) && typeof s.hash === 'string',
     'anchor.snapshot malformed');
 }
 
@@ -168,6 +186,7 @@ export function parseEvent(raw: unknown): LdEvent {
       validateAnchor(p.anchor);
       req(typeof p.body === 'string', 'body required');
       req(SEVERITIES.includes(p.severity as Severity), 'severity invalid');
+      req(p.range === undefined || isRevRange(p.range), 'annotation.range must hold plain revisions');
       break;
     case 'annotation.reply':
       req(isPlainId(p.annotationId) && typeof p.body === 'string', 'reply malformed');
@@ -184,7 +203,7 @@ export function parseEvent(raw: unknown): LdEvent {
       break;
     case 'walkthrough.create':
       req(typeof p.walkthroughId === 'string' && typeof p.title === 'string', 'walkthrough malformed');
-      req(isObj(p.range) && typeof p.range.from === 'string' && typeof p.range.to === 'string', 'walkthrough.range required');
+      req(isRevRange(p.range), 'walkthrough.range must hold plain revisions');
       break;
     case 'walkthrough.step':
       req(typeof p.walkthroughId === 'string' && typeof p.stepId === 'string' && typeof p.body === 'string', 'step malformed');

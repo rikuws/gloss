@@ -79,6 +79,8 @@ pub struct RepoReview {
     pub current_step: Option<StepRef>,
     /// None: review uncommitted changes against HEAD (e.g. on the default branch itself).
     pub base: Option<ReviewBase>,
+    /// The commit HEAD names (empty before the first poll, or in a repository with no commit).
+    pub head: String,
     /// Current branch (or short sha when detached), for the review bar.
     pub head_label: Option<String>,
     pub me: Actor,
@@ -147,6 +149,7 @@ impl RepoReview {
             all_files: Arc::default(),
             current_step: None,
             base: None,
+            head: String::new(),
             head_label: None,
             me,
             generation: 0,
@@ -197,6 +200,7 @@ impl RepoReview {
         if let Some(g) = p.git.filter(|g| !stale && g.walkthrough_from == from) {
             self.status_fingerprint = g.fingerprint;
             self.base = g.base;
+            self.head = g.head;
             self.head_label = g.head_label;
             self.changed_files = g.files;
             self.all_files = g.all_files;
@@ -242,11 +246,14 @@ impl RepoReview {
     }
 
     /// The commit a file's diff is taken against.
+    /// The commit the working tree is compared with: the review base, else HEAD. Always a
+    /// sha when one is known, so a new commit changes the answer (and what views loaded for it).
     pub fn against(&self) -> String {
-        self.base
-            .as_ref()
-            .map(|b| b.sha.clone())
-            .unwrap_or_else(|| "HEAD".into())
+        match &self.base {
+            Some(base) => base.sha.clone(),
+            None if !self.head.is_empty() => self.head.clone(),
+            None => "HEAD".into(),
+        }
     }
 
     pub fn set_current_step(&mut self, step: Option<StepRef>, cx: &mut Context<Self>) {
@@ -514,6 +521,7 @@ struct GitSnapshot {
     walkthrough_from: Option<String>,
     fingerprint: String,
     base: Option<ReviewBase>,
+    head: String,
     head_label: Option<String>,
     files: Vec<ChangedFile>,
     all_files: Arc<Vec<String>>,
@@ -582,6 +590,7 @@ fn poll(input: PollInput) -> PollResult {
             walkthrough_from: walkthrough_from.clone(),
             fingerprint,
             base,
+            head: head.clone(),
             head_label: git::head_label(root),
             files,
             all_files: Arc::new(git::list_files(root)),

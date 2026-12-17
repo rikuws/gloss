@@ -201,7 +201,8 @@ export function blameHints(lines: BlameLine[], now = Date.now()): InlayHint[] {
 
 // ---------------------------------------------------------------- server
 
-export function startLanguageServer(connection: Connection): void {
+/** Starts serving `connection`. Returns what stops everything it started (viewers, watchers, timers). */
+export function startLanguageServer(connection: Connection): () => Promise<void> {
   const documents = new TextDocuments(TextDocument);
   const repos = new Map<string, RepoCtx>(); // by repo root
   const dirToRoot = new Map<string, string | null>();
@@ -284,7 +285,7 @@ export function startLanguageServer(connection: Connection): void {
     const dir = ctx.ws.store.path.replace(/events\.jsonl$/, '');
     const onChange = () => { if (refresh(ctx)) refreshAll(ctx); };
     try {
-      if (existsSync(dir)) ctx.watcher = watch(dir, onChange);
+      if (existsSync(dir)) ctx.watcher = watch(dir, onChange).on('error', () => {});
     } catch { /* fall back to polling */ }
     const poll = setInterval(onChange, 1000);
     poll.unref();
@@ -295,13 +296,16 @@ export function startLanguageServer(connection: Connection): void {
     const ctx = repos.get(root);
     if (!ctx) throw new Error(`unknown repository ${root}`);
     const a = ctx.ws.getAnnotation(id);
-    const parent = a.anchor.rev === WORKTREE ? null : tryGit(root, ['rev-parse', '--verify', `${a.anchor.rev}~1`])?.trim();
+    const parent = a.anchor.rev === WORKTREE ? null : tryGit(root, ['rev-parse', '--verify', '--end-of-options', `${a.anchor.rev}~1`])?.trim();
     const from = a.range?.from ?? (a.anchor.rev === WORKTREE ? 'HEAD' : parent ?? a.anchor.rev);
     const to = a.range?.to ?? a.anchor.rev;
     const key = `${root}\0${from}\0${to}`;
     if (!viewers.has(key)) {
-      viewers.set(key, import('./viewer/server.ts').then(({ openViewer }) =>
-        openViewer(ctx.ws, { from, to, paths: [], browser: false })));
+      const opening = import('./viewer/server.ts').then(({ openViewer }) =>
+        openViewer(ctx.ws, { from, to, paths: [], browser: false }));
+      viewers.set(key, opening);
+      // A viewer that failed to open is not kept: the next click tries again.
+      opening.catch(() => { if (viewers.get(key) === opening) viewers.delete(key); });
     }
     const v = await viewers.get(key)!;
     const url = `${v.url}#note-${encodeURIComponent(a.id)}`;
@@ -422,8 +426,11 @@ export function startLanguageServer(connection: Connection): void {
 
   documents.listen(connection);
   connection.listen();
+  return shutdown;
 }
 
 export function runLanguageServer(): void {
-  startLanguageServer(createConnection(ProposedFeatures.all, process.stdin, process.stdout));
+  const shutdown = startLanguageServer(createConnection(ProposedFeatures.all, process.stdin, process.stdout));
+  // An editor that crashed sends neither shutdown nor exit: its closed pipe is the signal.
+  process.stdin.once('close', () => { void shutdown(); });
 }

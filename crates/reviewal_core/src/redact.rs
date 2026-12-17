@@ -16,6 +16,7 @@ static TRIGGER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)gh[pousr]_|github_pat_|sk-|AKIA|ASIA|xox|AIza|eyJ|bearer|token|secret|passw|api.?key|access.?key|private.?key|://|-----BEGIN").unwrap()
 });
 
+#[derive(Clone, Copy)]
 enum Kind {
     Whole,
     Bearer,
@@ -81,43 +82,64 @@ pub fn redact(text: &str) -> String {
     }
     let mut out = text.to_string();
     for rule in RULES.iter() {
-        let haystack = out.clone();
-        out = rule
-            .re
-            .replace_all(&haystack, |c: &Captures| match rule.kind {
-                Kind::Whole => REDACTED.to_string(),
-                Kind::Bearer => format!("{} {REDACTED}", &c[1]),
-                Kind::Quoted => {
-                    let q = if c.get(3).is_some() { "\"" } else { "'" };
-                    format!("{}{}{q}{REDACTED}{q}", &c[1], &c[2])
-                }
-                Kind::Unquoted => {
-                    // TS: (?=[A-Za-z0-9_+/=-]*\d) before the value and (?![A-Za-z0-9_(.]) after
-                    // it. A regex engine with look-around backtracks to the longest value that
-                    // is followed by an allowed character; do the same by hand.
-                    let value = &c[3];
-                    let after = haystack[c.get(3).map_or(0, |m| m.end())..].chars().next();
-                    let blocked = |next: Option<char>| {
-                        next.is_some_and(|ch| ch.is_ascii_alphanumeric() || "_(.".contains(ch))
-                    };
-                    let length = (12..=value.len()).rev().find(|len| {
-                        let next = match value[*len..].chars().next() {
-                            Some(ch) => Some(ch),
-                            None => after,
-                        };
-                        !blocked(next)
-                    });
-                    match length {
-                        Some(len) if value.bytes().any(|b| b.is_ascii_digit()) => {
-                            format!("{}{}{REDACTED}{}", &c[1], &c[2], &value[len..])
-                        }
-                        _ => c[0].to_string(),
+        let haystack = out;
+        out = match rule.kind {
+            Kind::Unquoted => redact_unquoted(&rule.re, &haystack),
+            kind => rule
+                .re
+                .replace_all(&haystack, |c: &Captures| match kind {
+                    Kind::Whole | Kind::Unquoted => REDACTED.to_string(),
+                    Kind::Bearer => format!("{} {REDACTED}", &c[1]),
+                    Kind::Quoted => {
+                        let q = if c.get(3).is_some() { "\"" } else { "'" };
+                        format!("{}{}{q}{REDACTED}{q}", &c[1], &c[2])
                     }
-                }
-                Kind::UrlCredentials => format!("{}{REDACTED}@", &c[1]),
-            })
-            .into_owned();
+                    Kind::UrlCredentials => format!("{}{REDACTED}@", &c[1]),
+                })
+                .into_owned(),
+        };
     }
+    out
+}
+
+/// `name = value` with an unquoted value. The TypeScript rule has `(?=[A-Za-z0-9_+/=-]*\d)` before
+/// the value and `(?![A-Za-z0-9_(.])` after it, which this regex engine cannot express, so the
+/// scan is done by hand the way a backtracking engine does it: a candidate that fails is retried
+/// one character later (never skipped whole, or a later assignment inside it would be missed),
+/// and a value is shortened to the longest prefix that an allowed character follows.
+fn redact_unquoted(re: &Regex, haystack: &str) -> String {
+    let blocked = |next: Option<char>| {
+        next.is_some_and(|ch| ch.is_ascii_alphanumeric() || "_(.".contains(ch))
+    };
+    let mut out = String::with_capacity(haystack.len());
+    let (mut copied, mut at) = (0, 0);
+    while at <= haystack.len() {
+        let Some(c) = re.captures_at(haystack, at) else {
+            break;
+        };
+        let (whole, value) = (c.get(0).unwrap(), c.get(3).unwrap());
+        let text = value.as_str();
+        let length = (12..=text.len())
+            .rev()
+            .find(|len| !blocked(haystack[value.start() + len..].chars().next()))
+            .filter(|_| text.bytes().any(|b| b.is_ascii_digit()));
+        match length {
+            Some(len) => {
+                out.push_str(&haystack[copied..value.start()]);
+                out.push_str(REDACTED);
+                copied = value.start() + len;
+                at = copied;
+            }
+            None => {
+                let step = haystack[whole.start()..]
+                    .chars()
+                    .next()
+                    .map_or(1, char::len_utf8);
+                at = whole.start() + step;
+            }
+        }
+    }
+    out.push_str(&haystack[copied..]);
     out
 }
 

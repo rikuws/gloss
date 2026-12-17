@@ -69,6 +69,16 @@ fn bind_keys(cx: &mut App) {
         // ⌥[ and ⌥] type characters on many keyboard layouts: in a text field they stay typing.
         KeyBinding::new("alt-]", NoAction, Some("TextInput")),
         KeyBinding::new("alt-[", NoAction, Some("TextInput")),
+        // The Ask composer and the find bar sit inside the file view. Its keys must not act
+        // while one of them has focus: arrows move the caret, copy copies the draft, and ⌥A
+        // and ⌥R (å and ® on a Mac keyboard) are typed.
+        KeyBinding::new("alt-a", NoAction, Some("TextInput")),
+        KeyBinding::new("alt-r", NoAction, Some("TextInput")),
+        KeyBinding::new("up", NoAction, Some("TextInput")),
+        KeyBinding::new("down", NoAction, Some("TextInput")),
+        KeyBinding::new("shift-up", NoAction, Some("TextInput")),
+        KeyBinding::new("shift-down", NoAction, Some("TextInput")),
+        KeyBinding::new("secondary-c", NoAction, Some("TextInput")),
         KeyBinding::new("alt-a", ws::AskAgent, Some("FileView")),
         KeyBinding::new("alt-r", ws::ResolveNoteAtCursor, Some("FileView")),
         KeyBinding::new("secondary-b", ws::ToggleReviewPanel, None),
@@ -264,6 +274,27 @@ fn main() {
     // the current folder). If Reviewal is already running, it takes the request and this exits.
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cwd = std::env::current_dir().unwrap_or_default();
+    match Request::option(&args) {
+        None => {}
+        Some("-h" | "--help") => {
+            println!(
+                "Usage: reviewal [folder] [file[:line]]\n\n\
+                 Opens {APP_NAME} on the git repository that contains the path (default: the \
+                 current folder).\nIf {APP_NAME} is already running, it shows the request and \
+                 this command returns.\n\n  -h, --help     show this\n  -V, --version  show \
+                 the version"
+            );
+            return;
+        }
+        Some("-V" | "-v" | "--version") => {
+            println!("{APP_NAME} {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        Some(other) => {
+            eprintln!("{APP_NAME}: unknown option {other} (try --help)");
+            std::process::exit(2);
+        }
+    }
     if let Some(stray) = Request::stray_argument(&args, &cwd) {
         eprintln!(
             "{APP_NAME}: no such file or folder: {stray}\n\
@@ -301,7 +332,7 @@ fn main() {
         if let Some(primary) = primary {
             let socket = primary.socket();
             cx.on_app_quit(move |_| {
-                let _ = std::fs::remove_file(&socket);
+                socket.release();
                 async {}
             })
             .detach();

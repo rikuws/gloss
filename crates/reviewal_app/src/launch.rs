@@ -40,14 +40,24 @@ impl Request {
     /// The first argument that names nothing on disk. The `reviewal` command-line tool shares
     /// this app's name: when the app is the one found on PATH, `reviewal blame attach HEAD` (the
     /// post-commit hook) must end with a message, not open a window on every commit.
+    ///
+    /// Only a bare word counts (`blame`, `attach`, `HEAD`): something that reads as a path (it
+    /// has a separator or an extension) may be a file the change deleted, which is worth
+    /// opening to see what was removed.
     pub fn stray_argument(args: &[String], cwd: &Path) -> Option<String> {
         args.iter()
             .filter(|a| !a.starts_with('-'))
             .find(|arg| {
                 let whole = cwd.join(arg.as_str());
-                !whole.exists() && !cwd.join(split_position(arg).0).exists()
+                let bare = !arg.contains(['/', '\\', '.']);
+                bare && !whole.exists() && !cwd.join(split_position(arg).0).exists()
             })
             .cloned()
+    }
+
+    /// The first option, if any: the app takes none, so each gets an answer instead of a window.
+    pub fn option(args: &[String]) -> Option<&str> {
+        args.iter().map(String::as_str).find(|a| a.starts_with('-'))
     }
 
     /// Read the arguments after the program name, resolving relative paths against `cwd`.
@@ -72,7 +82,12 @@ impl Request {
         }
         if request.root.is_none() {
             request.root = match &request.file {
-                Some((file, _)) => file.parent().map(Path::to_path_buf),
+                // The nearest folder that exists: the file itself may have been deleted.
+                Some((file, _)) => file
+                    .ancestors()
+                    .skip(1)
+                    .find(|dir| dir.is_dir())
+                    .map(Path::to_path_buf),
                 None => Some(cwd.to_path_buf()),
             };
         }
@@ -128,13 +143,36 @@ pub enum Instance {
 /// The requests later launches forward, and the socket they arrive on.
 pub struct Primary {
     pub requests: futures::channel::mpsc::UnboundedReceiver<Request>,
-    socket: PathBuf,
+    socket: Socket,
+}
+
+/// The bound socket file and what identifies it, so only our own file is removed at quit.
+#[derive(Clone)]
+pub struct Socket {
+    #[cfg_attr(not(unix), allow(dead_code))]
+    path: PathBuf,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    identity: (u64, u64),
 }
 
 impl Primary {
-    /// The socket file, to remove when the app quits.
-    pub fn socket(&self) -> PathBuf {
+    /// The socket, to release when the app quits.
+    pub fn socket(&self) -> Socket {
         self.socket.clone()
+    }
+}
+
+impl Socket {
+    #[cfg(test)]
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Remove the socket file if it is still the one this instance bound. Done under the same
+    /// lock a starting instance holds, so a socket it has just bound in our place stays.
+    pub fn release(&self) {
+        #[cfg(unix)]
+        single_instance::release(self);
     }
 }
 
@@ -143,14 +181,19 @@ mod single_instance {
     use super::{Instance, Primary, Request};
     use std::fs::{DirBuilder, File, OpenOptions, Permissions};
     use std::io::{Read, Write};
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
     use std::time::Duration;
 
     /// A request is two paths and a number.
     const MAX_REQUEST: u64 = 64 * 1024;
     const TIMEOUT: Duration = Duration::from_secs(2);
+    const MAX_CONNECTIONS: usize = 16;
+    /// Below the smallest `sun_path` (104 bytes on macOS), with room for the final NUL.
+    const MAX_SOCKET_PATH: usize = 100;
 
     /// A directory only this user can enter, for the socket and its lock. Never the shared temp
     /// directory, and never named from an environment variable's text.
@@ -193,11 +236,58 @@ mod single_instance {
     fn receive(mut stream: UnixStream) -> Option<Request> {
         stream.set_read_timeout(Some(TIMEOUT)).ok();
         let mut bytes = Vec::new();
+        // One byte more than allowed, to tell an oversized request from one that just fits:
+        // it is refused whole, never acted on cut short.
         (&mut stream)
-            .take(MAX_REQUEST)
+            .take(MAX_REQUEST + 1)
             .read_to_end(&mut bytes)
             .ok()?;
+        if bytes.len() as u64 > MAX_REQUEST {
+            return None;
+        }
         Request::decode(&bytes)
+    }
+
+    fn lock(dir: &Path) -> Option<File> {
+        OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(dir.join("reviewal.lock"))
+            .ok()
+            .filter(|f| f.lock().is_ok())
+    }
+
+    fn identity(path: &Path) -> Option<(u64, u64)> {
+        let meta = std::fs::symlink_metadata(path).ok()?;
+        Some((meta.dev(), meta.ino()))
+    }
+
+    pub fn release(socket: &super::Socket) {
+        let Some(dir) = socket.path.parent() else {
+            return;
+        };
+        let _lock = lock(dir);
+        if identity(&socket.path) == Some(socket.identity) {
+            std::fs::remove_file(&socket.path).ok();
+        }
+    }
+
+    /// Unix socket paths are short (104 bytes on macOS, 108 on Linux). When the private
+    /// directory makes the path too long (a long user name), use `/tmp/reviewal-<uid>` instead,
+    /// and only if it is a real directory that is ours alone.
+    fn short_dir(private: &Path) -> Option<PathBuf> {
+        let uid = std::fs::metadata(private).ok()?.uid();
+        let dir = PathBuf::from(format!("/tmp/reviewal-{uid}"));
+        match DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return None,
+        }
+        let meta = std::fs::symlink_metadata(&dir).ok()?;
+        let ours = meta.is_dir() && meta.uid() == uid && meta.permissions().mode() & 0o077 == 0;
+        ours.then_some(dir)
     }
 
     /// Forward `request` to the running instance, or become that instance.
@@ -208,20 +298,21 @@ mod single_instance {
         if prepare(&dir).is_none() {
             return Instance::Alone;
         }
+        let dir = if dir.join("reviewal.sock").as_os_str().len() < MAX_SOCKET_PATH {
+            dir
+        } else {
+            match short_dir(&dir) {
+                Some(dir) => dir,
+                None => return Instance::Alone,
+            }
+        };
         let socket = dir.join("reviewal.sock");
         if send(&socket, request) {
             return Instance::Forwarded;
         }
         // Nobody answered. Two launches can get here together: the lock lets one at a time
         // decide, so neither removes a socket the other has just bound.
-        let lock: Option<File> = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .open(dir.join("reviewal.lock"))
-            .ok()
-            .filter(|f| f.lock().is_ok());
+        let lock = lock(&dir);
         if lock.is_none() {
             return Instance::Alone;
         }
@@ -234,22 +325,38 @@ mod single_instance {
             return Instance::Alone;
         };
         std::fs::set_permissions(&socket, Permissions::from_mode(0o600)).ok();
+        let Some(identity) = identity(&socket) else {
+            return Instance::Alone;
+        };
         drop(lock);
 
         let (tx, requests) = futures::channel::mpsc::unbounded();
+        let active = Arc::new(AtomicUsize::new(0));
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
-                // One short-lived thread per connection: a slow sender delays nobody else.
-                let tx = tx.clone();
+                // One short-lived thread per connection, so a slow sender delays nobody else;
+                // at most a handful at once, so a flood of connections cannot pile up threads.
+                if active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    continue; // dropping the stream closes it
+                }
+                let (tx, active) = (tx.clone(), active.clone());
                 std::thread::spawn(move || {
                     if let Some(request) = receive(stream) {
                         tx.unbounded_send(request).ok();
                     }
+                    active.fetch_sub(1, Ordering::SeqCst);
                 });
             }
         });
-        Instance::Primary(Primary { requests, socket })
+        Instance::Primary(Primary {
+            requests,
+            socket: super::Socket {
+                path: socket,
+                identity,
+            },
+        })
     }
 }
 
@@ -319,6 +426,17 @@ mod tests {
             None
         );
         assert_eq!(Request::stray_argument(&["src".to_string()], &dir), None);
+        // A file the change deleted reads as a path: open the repository around it.
+        let gone = ["src/gone/old.ts:3".to_string()];
+        assert_eq!(Request::stray_argument(&gone, &dir), None);
+        let request = Request::parse(&gone, &dir);
+        assert_eq!(request.root, Some(dir.join("src")));
+        assert_eq!(request.file, Some((dir.join("src/gone/old.ts"), Some(3))));
+        assert_eq!(
+            Request::option(&["src".into(), "--help".into()]),
+            Some("--help")
+        );
+        assert_eq!(Request::option(&["src".into()]), None);
 
         // Nothing: the current folder.
         assert_eq!(Request::parse(&[], &dir).root, Some(dir.clone()));
@@ -361,7 +479,7 @@ mod tests {
         let socket = primary.socket();
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&dir), 0o700);
-        assert_eq!(mode(&socket), 0o600);
+        assert_eq!(mode(socket.path()), 0o600);
 
         let second = Request {
             root: Some(PathBuf::from("/tmp/two")),
@@ -370,6 +488,29 @@ mod tests {
         assert!(matches!(start(&second), Instance::Forwarded));
         let got = futures::executor::block_on(primary.requests.next());
         assert_eq!(got, Some(second));
+
+        // A request over the limit is refused whole, and the listener keeps working.
+        {
+            use std::io::Write as _;
+            let mut stream = std::os::unix::net::UnixStream::connect(socket.path()).unwrap();
+            let mut big = b"/tmp/three\0".to_vec();
+            big.extend(std::iter::repeat_n(b'a', 70 * 1024));
+            big.extend(b"\x001");
+            stream.write_all(&big).ok();
+        }
+        let third = Request {
+            root: Some(PathBuf::from("/tmp/four")),
+            file: None,
+        };
+        assert!(matches!(start(&third), Instance::Forwarded));
+        let got = futures::executor::block_on(primary.requests.next());
+        assert_eq!(got, Some(third));
+
+        // Quitting removes our socket, but not one a newer instance bound in its place.
+        std::fs::remove_file(socket.path()).unwrap();
+        std::fs::write(socket.path(), b"someone else's").unwrap();
+        socket.release();
+        assert!(socket.path().exists());
         std::env::remove_var("REVIEWAL_SOCKET_DIR");
         std::fs::remove_dir_all(&dir).ok();
     }

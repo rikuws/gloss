@@ -4,6 +4,7 @@
  * REVIEWAL_SESSION / REVIEWAL_MODEL if the launcher sets them.
  */
 import { randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -64,12 +65,15 @@ export function createMcpServer(defaultCwd: string): McpServer {
         const rel = relative(parent, child);
         return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep));
       };
-      const allowed = inside(resolve(defaultCwd), opened.repo.root) || (home !== undefined && home.commonDir === opened.repo.commonDir);
+      // Git reports real paths (`/private/tmp/...` on macOS for `/tmp/...`): compare like with like.
+      const real = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
+      const allowed = inside(real(defaultCwd), real(opened.repo.root)) || (home !== undefined && home.commonDir === opened.repo.commonDir);
       if (!allowed) throw new Error(`repo ${repo} is outside this server's workspace`);
     }
     return opened;
   };
   let viewer: { url: string; key: string; close(): Promise<void> } | undefined;
+  let viewerQueue: Promise<void> = Promise.resolve();
 
   const tool = <S extends z.ZodRawShape>(name: string, description: string, shape: S,
     fn: (args: z.infer<z.ZodObject<S>>) => unknown | Promise<unknown>) => {
@@ -163,12 +167,25 @@ export function createMcpServer(defaultCwd: string): McpServer {
     };
     if (a.walkthrough) o.walkthrough = a.walkthrough;
     // One viewer at a time: a new diff replaces the last one instead of leaving it listening.
-    await viewer?.close().catch(() => {});
-    viewer = undefined;
-    const v = await openViewer(ws(a.repo), o);
-    viewer = { url: v.url, key, close: v.close };
-    return { url: v.url };
+    // Calls are queued, so two at once cannot each open a server and lose track of one.
+    const opening = viewerQueue.then(async () => {
+      if (viewer?.key === key) return { url: viewer.url, reused: true };
+      await viewer?.close().catch(() => {});
+      viewer = undefined;
+      const v = await openViewer(ws(a.repo), o);
+      viewer = { url: v.url, key, close: v.close };
+      return { url: v.url };
+    });
+    viewerQueue = opening.then(() => {}, () => {});
+    return opening;
   });
+
+  // The client went away: stop the viewer, or its listening socket keeps the process alive.
+  const onclose = server.server.onclose;
+  server.server.onclose = () => {
+    void viewerQueue.then(() => viewer?.close()).catch(() => {});
+    onclose?.();
+  };
 
   tool('blame_record', 'Record that this agent session produced the current uncommitted changes (or a commit), for `reviewal blame`.', {
     ...repoArg, commit: z.string().optional(), prompt_summary: z.string().optional().describe('One-line summary of the user request'),
@@ -187,5 +204,6 @@ export function createMcpServer(defaultCwd: string): McpServer {
 export async function runMcpServer(cwd: string): Promise<void> {
   const server = createMcpServer(cwd);
   await server.connect(new StdioServerTransport());
-  await new Promise<void>((resolve) => { server.server.onclose = () => resolve(); });
+  const onclose = server.server.onclose;
+  await new Promise<void>((resolve) => { server.server.onclose = () => { onclose?.(); resolve(); }; });
 }

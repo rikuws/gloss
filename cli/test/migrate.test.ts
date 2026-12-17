@@ -22,3 +22,15 @@ test('a repo reviewed under the old LocalDelta name is migrated on first use', a
   assert.ok(!existsSync(join(r.dir, '.git/localdelta')));
   assert.equal(git('rev-parse', 'refs/notes/reviewal/events'), git('rev-parse', 'refs/notes/localdelta/events'));
 });
+
+test('old notes refs are migrated even when the store folder already has the new name', async () => {
+  const r = tmpRepo();
+  r.write('src/m.ts', SAMPLE);
+  r.commit('init');
+  await runJson(r.dir, '--agent', 'claude-code', 'annotate', 'add', 'src/m.ts:7', '-m', 'check overflow');
+  const git = (...a: string[]) => execFileSync('git', a, { cwd: r.dir, encoding: 'utf8' }).trim();
+  // As after `git fetch` of someone's old notes: the ref exists, the old folder never did.
+  git('notes', '--ref=refs/notes/localdelta/events', 'add', '-m', 'legacy', 'HEAD');
+  await runJson(r.dir, 'annotate', 'list');
+  assert.equal(git('rev-parse', 'refs/notes/reviewal/events'), git('rev-parse', 'refs/notes/localdelta/events'));
+});

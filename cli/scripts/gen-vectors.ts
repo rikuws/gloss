@@ -79,6 +79,8 @@ const redactCases = [
   'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U', 'xoxb-1234567890-abcdef', 'AIza' + 'B'.repeat(35),
   'const password = getPassword();', 'function apiKey() { return cfg.key }', 'let x = a + b;', 'secret_token = abcdefghijklmnop1', 'token   ' + 'z'.repeat(25) + '==',
   'API_KEY = abcdef123456-foo.bar', 'api_key=abcdef123456+tail(1)', 'PASSWORD: abcdefghijkl.9',
+  // A rejected candidate must not hide a later assignment that starts inside it.
+  'password=not-a-secret-password: mysecret123456', 'secret=aaaaaaaaaaaaaaaa.api_key=bbbbbbbbbbbb1 password: ünïcödé-secret=abcdefghijk12',
 ];
 
 // Whole files: a private key spans lines, and every line of it must go.
@@ -88,6 +90,9 @@ const redactLinesCases = [
   ['-----BEGIN OPENSSH PRIVATE KEY-----', 'b3BlbnNzaC1rZXktdjEAAAAA', 'never closed'],
   ['-----BEGIN PRIVATE KEY-----AAAA-----END PRIVATE KEY----- -----BEGIN EC PRIVATE KEY-----', 'BBBB', '-----END EC PRIVATE KEY----- tail', 'plain'],
   ['-----BEGIN CERTIFICATE-----', 'MIIB', '-----END CERTIFICATE-----'],
+  // An END marker far along its line, then a one-line key: no state may carry over between calls.
+  ['-----BEGIN RSA PRIVATE KEY-----', 'secret', ' '.repeat(40) + '-----END RSA PRIVATE KEY-----'],
+  ['-----BEGIN PRIVATE KEY-----AAAA-----END PRIVATE KEY-----', 'not a secret'],
 ];
 
 const similarity = [['abc', 'abc'], ['abcdef', 'uvwxyz'], ['return a + b;', 'return a - b;'], ['é🎉x', 'é🎉y'], ['a', 'ab'], ['', '']]

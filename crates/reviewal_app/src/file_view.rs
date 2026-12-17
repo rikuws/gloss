@@ -42,7 +42,8 @@ mod word_diff;
 use find::FindBar;
 
 /// Advance of one Geist Mono character at the code size.
-const CHAR_WIDTH: f32 = 9.;
+/// Advance of one Geist Mono character, in ems.
+const CHAR_WIDTH_EM: f32 = 0.6;
 const CARD_MAX_WIDTH: f32 = 720.;
 const LONG_REPLY_LINES: usize = 12;
 
@@ -171,6 +172,8 @@ pub struct FileView {
     /// Author colour slot per line (0-based), for the ribbon.
     ribbons: Vec<Option<usize>>,
     list: ListState,
+    /// (code size, line height) the rows were last laid out with.
+    metrics: (f32, f32),
     /// (anchor, head) as 1-based line numbers; the head is the cursor line.
     selection: Option<(u32, u32)>,
     dragging: bool,
@@ -384,6 +387,7 @@ impl FileView {
             marker: None,
             ribbons: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, px(600.)),
+            metrics: (theme(cx).code_size, theme(cx).code_line_height),
             selection: None,
             dragging: false,
             composer: None,
@@ -425,6 +429,9 @@ impl FileView {
                 .spawn(async move { load(root, path, against, dark) })
                 .await;
             this.update(cx, |this, cx| {
+                // A file that shrank must not leave the cursor past its end.
+                let last = (doc.lines.len() as u32).max(1);
+                this.selection = this.selection.map(|(a, b)| (a.min(last), b.min(last)));
                 this.doc = Some(doc);
                 this.loading = None;
                 this.blame_generation = None;
@@ -517,7 +524,7 @@ impl FileView {
 
     fn gutter_width(&self) -> f32 {
         let digits = self.line_count().max(1).to_string().len().max(3) as f32;
-        3. + 12. + digits * CHAR_WIDTH + 14.
+        3. + 12. + digits * self.metrics.0 * CHAR_WIDTH_EM + 14.
     }
 
     // ------------------------------------------------------------------ model → rows
@@ -677,6 +684,17 @@ impl FileView {
             }
         }
 
+        // A composer whose card is gone (the note was resolved elsewhere, or no longer
+        // anchors) keeps its draft: it moves under the lines it was about.
+        if let Some(composer) = self.composer.as_mut() {
+            let hosted = composer
+                .host_card
+                .as_ref()
+                .is_none_or(|host| cards.iter().any(|card| card.id == *host && !card.resolved));
+            if !hosted {
+                composer.host_card = None;
+            }
+        }
         // Rows: the file top to bottom, removed lines in place, cards under their last line.
         let own_composer = self
             .composer
@@ -720,6 +738,9 @@ impl FileView {
             push_removed(line, &mut rows);
         }
         rows.extend((card_ix..cards.len()).map(Row::Card));
+        if own_composer.is_some() && doc.lines.is_empty() {
+            rows.push(Row::Composer); // the file is empty now: keep the draft reachable
+        }
 
         self.cards = cards;
         self.marker = marker;
@@ -1038,6 +1059,14 @@ impl Render for FileView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_loaded(cx);
         let t = theme(cx).clone();
+        let metrics = (t.code_size, t.code_line_height);
+        if metrics != self.metrics {
+            // The list remembers each row's measured height: a new code size needs new ones.
+            self.metrics = metrics;
+            let top = self.list.logical_scroll_top();
+            self.list.reset(self.rows.len());
+            self.list.scroll_to(top);
+        }
         let shell = v_flex()
             .size_full()
             .bg(t.editor)
@@ -1055,6 +1084,14 @@ impl Render for FileView {
             .on_action(cx.listener(|this, _: &RevealInFileManager, _, cx| this.reveal(cx)))
             .on_mouse_move(cx.listener(|this, event, _, cx| this.scrollbar_dragged(event, cx)))
             .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.dragging = false;
+                    this.end_scrollbar_drag(cx)
+                }),
+            )
+            // Released outside the view (over the panel, the title bar): the drag ends too.
+            .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     this.dragging = false;

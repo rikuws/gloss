@@ -199,7 +199,7 @@ export async function openViewer(ws: Workspace, o: ViewerOptions): Promise<Viewe
       if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
         if (req.headers['x-reviewal'] !== '1') return send(res, 403, 'missing X-Reviewal header', 'text/plain');
         const body = (await readBody(req)) as Record<string, unknown>;
-        const m = url.pathname.match(/^\/api\/annotations\/([A-Za-z0-9]+)\/(resolve|reopen|reply)$/);
+        const m = url.pathname.match(/^\/api\/annotations\/([A-Za-z0-9_.:-]+)\/(resolve|reopen|reply)$/);
         if (url.pathname === '/api/annotations') {
           const side = body.side === 'old' ? 'old' : 'new';
           const severity = SEVERITIES.includes(body.severity as Severity) ? (body.severity as Severity) : 'info';
@@ -220,6 +220,8 @@ export async function openViewer(ws: Workspace, o: ViewerOptions): Promise<Viewe
       }
       return send(res, 404, 'not found', 'text/plain');
     } catch (err) {
+      // Too late for an error response once one has begun (an SSE stream, a half-sent body).
+      if (res.headersSent) return void res.destroy();
       const status = err instanceof UsageError || err instanceof SyntaxError ? 400 : 500;
       return json(res, status, { error: (err as Error).message });
     }
@@ -250,7 +252,8 @@ export async function openViewer(ws: Workspace, o: ViewerOptions): Promise<Viewe
   const watchers: FSWatcher[] = [];
   const tryWatch = (dir: string, opts: { recursive?: boolean }, filter: (f: string) => boolean) => {
     try {
-      watchers.push(watch(dir, opts, (_e, f) => { if (f && filter(String(f))) debounced(); }));
+      // A watcher can fail later too (EPERM, ENOSPC); unhandled, that would end the process.
+      watchers.push(watch(dir, opts, (_e, f) => { if (f && filter(String(f))) debounced(); }).on('error', () => {}));
     } catch { /* platform without (recursive) fs.watch: the poll below still works */ }
   };
   tryWatch(ws.store.path.replace(/events\.jsonl$/, ''), {}, (f) => f.startsWith('events'));
@@ -259,20 +262,29 @@ export async function openViewer(ws: Workspace, o: ViewerOptions): Promise<Viewe
   const poll = setInterval(() => { if (ws.store.version() !== lastVersion) notify(); }, 500);
   const keepalive = setInterval(() => broadcast(': ping\n\n'), 15000);
 
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(o.port ?? 0, '127.0.0.1', () => resolve());
-  });
+  const stopWatching = () => {
+    clearInterval(poll);
+    clearInterval(keepalive);
+    clearTimeout(pending);
+    for (const w of watchers) w.close();
+  };
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(o.port ?? 0, '127.0.0.1', () => resolve());
+    });
+  } catch (err) {
+    // The port is taken: leave no timer or watcher behind to keep the process alive.
+    stopWatching();
+    throw err;
+  }
   port = (server.address() as AddressInfo).port;
   const url = `http://127.0.0.1:${port}/?t=${token}`;
 
   let resolveClosed!: () => void;
   const closed = new Promise<void>((r) => { resolveClosed = r; });
   const close = async () => {
-    clearInterval(poll);
-    clearInterval(keepalive);
-    clearTimeout(pending);
-    for (const w of watchers) w.close();
+    stopWatching();
     for (const c of clients) c.end();
     // close() only stops accepting; it waits for open keep-alive sockets (a browser tab) unless
     // they are closed too.

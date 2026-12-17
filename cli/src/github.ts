@@ -106,7 +106,7 @@ export async function importPr(ws: Workspace, pr: string): Promise<ImportResult>
       const end = (current ? c.line : c.original_line) ?? 1;
       const start = (current ? c.start_line : c.original_start_line) ?? end;
       const rev = side === 'old' ? base : current ? c.commit_id : c.original_commit_id;
-      if (tryGit(ws.repo.root, ['cat-file', '-e', `${rev}^{commit}`]) === null) throw new Error(`commit ${rev.slice(0, 8)} not available locally`);
+      if (tryGit(ws.repo.root, ['cat-file', '-e', '--end-of-options', `${rev}^{commit}`]) === null) throw new Error(`commit ${rev.slice(0, 8)} not available locally`);
       const body = c.subject_type === 'file' || (c.line === null && c.original_line === null) ? `(file comment) ${c.body}` : c.body;
       const a = as.addAnnotation({
         path: c.path, side, rev, startLine: start, endLine: end, body, severity: 'info',

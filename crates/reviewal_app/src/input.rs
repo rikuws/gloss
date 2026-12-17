@@ -6,7 +6,7 @@ use crate::ui::{h_flex, v_flex};
 use gpui::prelude::*;
 use gpui::{
     div, px, App, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
-    SharedString, Window,
+    MouseButton, SharedString, Window,
 };
 
 pub enum InputEvent {
@@ -246,6 +246,15 @@ impl Render for TextInput {
             .track_focus(&self.focus)
             .key_context("TextInput")
             .on_key_down(cx.listener(Self::key_down))
+            // Focus is not taken by tracking it: a click has to ask for it.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    window.focus(&this.focus);
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
             .w_full()
             .cursor_text()
             .overflow_hidden()

@@ -160,8 +160,10 @@ impl EventStore {
             data.push('\n');
         }
         let _lock = Lock::acquire(&self.dir.join("events.lock"))?;
+        // Read and write, not append: Windows gives an append handle no right to truncate, so
+        // the rollback below would fail there. The lock makes this the only writer.
         let mut options = OpenOptions::new();
-        options.create(true).read(true).append(true);
+        options.create(true).read(true).write(true).truncate(false);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -181,6 +183,7 @@ impl EventStore {
                 data.insert(0, b'\n');
             }
         }
+        f.seek(SeekFrom::Start(len))?;
         if let Err(err) = f.write_all(&data).and_then(|_| f.sync_data()) {
             // Leave no half-written batch behind.
             let _ = f.set_len(len);
@@ -190,10 +193,12 @@ impl EventStore {
     }
 }
 
-/// The `events.lock` file: created with O_EXCL, removed when dropped (also on a panic or an
-/// early return). Shared with the TypeScript writer, so it stays a plain file.
+/// The `events.lock` file: created with O_EXCL and holding its owner's token, removed when
+/// dropped (also on a panic or an early return) if it is still the owner's. Shared with the
+/// TypeScript writer, so it stays a plain file.
 struct Lock {
     path: PathBuf,
+    token: String,
 }
 
 const LOCK_STALE: Duration = Duration::from_secs(10);
@@ -202,12 +207,16 @@ const LOCK_WAIT: Duration = Duration::from_secs(5);
 impl Lock {
     fn acquire(path: &Path) -> anyhow::Result<Self> {
         let deadline = Instant::now() + LOCK_WAIT;
+        let token = format!("{}-{}", std::process::id(), crate::write::new_id(""));
         loop {
             match OpenOptions::new().write(true).create_new(true).open(path) {
-                Ok(_) => {
-                    return Ok(Self {
+                Ok(mut file) => {
+                    let lock = Self {
                         path: path.to_path_buf(),
-                    })
+                        token,
+                    };
+                    file.write_all(lock.token.as_bytes())?;
+                    return Ok(lock);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     break_stale_lock(path);
@@ -226,7 +235,11 @@ impl Lock {
 
 impl Drop for Lock {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        // Only our own lock: if we were so slow that it was declared stale and taken over,
+        // the file there now belongs to someone else.
+        if fs::read_to_string(&self.path).is_ok_and(|held| held == self.token) {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -240,28 +253,36 @@ fn lock_age(path: &Path) -> Option<Duration> {
         .ok()
 }
 
-/// Remove a lock whose writer died. Two waiters can both see a stale lock; if each simply
-/// unlinked it, the second would delete the lock the first had just taken. So a waiter first
-/// renames the lock to a name of its own (only one rename of a given file succeeds) and deletes
-/// it only if what it got really is the stale one; a fresh lock caught by mistake goes back.
+/// Remove a lock whose writer died. Waiters must not each unlink (or rename away) what they
+/// believe is the stale lock: the second would take the fresh lock the first had just created.
+/// So breaking is itself exclusive: a waiter takes `events.lock.break` (O_EXCL), looks at the
+/// lock again, and removes it only if it is still stale. While the breaker is held nobody else
+/// removes a lock, so a lock seen stale inside it cannot have been replaced by a fresh one.
+/// A breaker left behind by a crash is removed by age; that needs two crashes in a row to race.
 fn break_stale_lock(path: &Path) {
     let stale = |p: &Path| lock_age(p).is_some_and(|age| age > LOCK_STALE);
     if !stale(path) {
         return;
     }
-    let mine = path.with_extension(format!(
-        "stale-{}-{}",
-        std::process::id(),
-        crate::write::new_id("")
-    ));
-    if fs::rename(path, &mine).is_err() {
-        return; // someone else got there first
+    let mut breaker = path.as_os_str().to_owned();
+    breaker.push(".break");
+    let breaker = PathBuf::from(breaker);
+    match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&breaker)
+    {
+        Ok(_) => {
+            if stale(path) {
+                let _ = fs::remove_file(path);
+            }
+            let _ = fs::remove_file(&breaker);
+        }
+        Err(_) if stale(&breaker) => {
+            let _ = fs::remove_file(&breaker);
+        }
+        Err(_) => {}
     }
-    if !stale(&mine) {
-        // Fresh after all: put it back, unless someone has taken its place meanwhile.
-        let _ = fs::hard_link(&mine, path);
-    }
-    let _ = fs::remove_file(&mine);
 }
 
 #[cfg(test)]
@@ -352,10 +373,43 @@ mod tests {
             .unwrap()
             .set_modified(old)
             .unwrap();
+        // While someone else is breaking it, we keep out.
+        let breaker = s.dir.join("events.lock.break");
+        fs::write(&breaker, b"").unwrap();
         break_stale_lock(&lock);
-        assert!(!lock.exists());
+        assert!(lock.exists() && breaker.exists());
+        fs::remove_file(&breaker).unwrap();
+        break_stale_lock(&lock);
+        assert!(!lock.exists() && !breaker.exists());
         s.append(&[reopen("e1")]).unwrap();
         assert_eq!(s.read().unwrap().events.len(), 1);
+        let _ = fs::remove_dir_all(&s.dir);
+    }
+
+    #[test]
+    fn a_lock_taken_over_by_someone_else_is_not_removed() {
+        let s = store("owner");
+        fs::create_dir_all(&s.dir).unwrap();
+        let path = s.dir.join("events.lock");
+        let lock = Lock::acquire(&path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), lock.token);
+        // Declared stale and re-taken by another writer while we were slow.
+        fs::write(&path, b"someone-else").unwrap();
+        drop(lock);
+        assert!(path.exists());
+        fs::remove_file(&path).unwrap();
+        drop(Lock::acquire(&path).unwrap());
+        assert!(!path.exists());
+        let _ = fs::remove_dir_all(&s.dir);
+    }
+
+    #[test]
+    fn a_failed_append_can_follow_existing_events() {
+        let s = store("seek");
+        s.append(&[reopen("e1")]).unwrap();
+        s.append(&[reopen("e2"), reopen("e3")]).unwrap();
+        let ids: Vec<String> = s.read().unwrap().events.into_iter().map(|e| e.id).collect();
+        assert_eq!(ids, ["e1", "e2", "e3"]);
         let _ = fs::remove_dir_all(&s.dir);
     }
 }

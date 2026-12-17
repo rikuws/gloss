@@ -223,9 +223,14 @@ impl Workspace {
                         .to_path_buf(),
                 )
             });
+        let relative = relative.map(|r| r.to_string_lossy().replace('\\', "/"));
+        // A file on disk, or one the change deleted (shown with its removed lines).
+        let known = |path: &str| {
+            root.join(path).is_file()
+                || review.read(cx).changed_files.iter().any(|f| f.path == path)
+        };
         match relative {
-            Some(relative) if root.join(&relative).is_file() => {
-                let path = relative.to_string_lossy().replace('\\', "/");
+            Some(path) if known(&path) => {
                 self.open_file(&path, line, false, window, cx);
             }
             _ => log::warn!("{} is not a file in {}", file.display(), root.display()),

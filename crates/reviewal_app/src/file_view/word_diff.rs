@@ -52,17 +52,20 @@ fn line_marks(old: &str, new: &str) -> Option<(Marks, Marks)> {
     }
     let (n, m) = (a.len(), b.len());
     let same = |i: usize, j: usize| old[a[i].clone()] == new[b[j].clone()];
-    // lcs[i][j]: length of the longest common subsequence of a[i..] and b[j..].
-    let mut lcs = vec![vec![0u16; m + 1]; n + 1];
+    // lcs(i, j): length of the longest common subsequence of a[i..] and b[j..].
+    // One flat table, row by row.
+    let width = m + 1;
+    let mut table = vec![0u16; (n + 1) * width];
     for i in (0..n).rev() {
         for j in (0..m).rev() {
-            lcs[i][j] = if same(i, j) {
-                lcs[i + 1][j + 1] + 1
+            table[i * width + j] = if same(i, j) {
+                table[(i + 1) * width + j + 1] + 1
             } else {
-                lcs[i + 1][j].max(lcs[i][j + 1])
+                table[(i + 1) * width + j].max(table[i * width + j + 1])
             };
         }
     }
+    let lcs = |i: usize, j: usize| table[i * width + j];
     // Marks that only whitespace separates join, so an inserted `, word` reads as one change.
     let push = |marks: &mut Marks, line: &str, range: &Range<usize>| match marks.last_mut() {
         Some(last) if line[last.end..range.start].trim().is_empty() => last.end = range.end,
@@ -76,7 +79,7 @@ fn line_marks(old: &str, new: &str) -> Option<(Marks, Marks)> {
             common_text |= !old[a[i].clone()].trim().is_empty();
             i += 1;
             j += 1;
-        } else if j < m && (i == n || lcs[i][j + 1] >= lcs[i + 1][j]) {
+        } else if j < m && (i == n || lcs(i, j + 1) >= lcs(i + 1, j)) {
             push(&mut added, new, &b[j]);
             j += 1;
         } else {

@@ -1,8 +1,8 @@
 /** Thin, typed wrappers around the local `git` binary. Never touches the network. */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { isRepoRelativePath, WORKTREE } from './schema.ts';
+import { isRepoRelativePath, isSafeRev, WORKTREE } from './schema.ts';
 
 export class GitError extends Error {}
 
@@ -54,14 +54,25 @@ function isInside(parent: string, child: string): boolean {
   return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep));
 }
 
-/** The real path of the nearest existing ancestor of `abs`, with the rest re-attached. */
+/**
+ * The real path of the nearest existing ancestor of `abs`, with the rest re-attached. Only a
+ * component that does not exist may be skipped: a symlink that cannot be followed (dangling,
+ * unreadable, a loop) could lead anywhere, so it is an error.
+ */
 function realish(abs: string): string {
   let head = abs;
   const tail: string[] = [];
   for (;;) {
     try {
       return join(realpathSync(head), ...tail.reverse());
-    } catch {
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') throw new GitError(`cannot resolve path: ${abs}`);
+      let dangling = false;
+      try {
+        dangling = lstatSync(head).isSymbolicLink();
+      } catch { /* really not there */ }
+      if (dangling) throw new GitError(`path goes through a broken link: ${abs}`);
       const parent = resolve(head, '..');
       if (parent === head) return abs;
       tail.push(relative(parent, head));
@@ -84,9 +95,12 @@ export function repoPath(repo: Repo, p: string, cwd: string = process.cwd()): st
   const candidates = bases.map((base) => resolve(base, p)).filter((abs) => isInside(repo.root, abs));
   // Typed from a subdirectory but already repo-relative: prefer the reading that exists.
   const abs = candidates.find((c) => existsSync(c)) ?? candidates[0];
-  if (abs === undefined || abs === resolve(repo.root)) throw new GitError(`path outside repository: ${p}`);
+  if (abs === undefined) throw new GitError(`path outside repository: ${p}`);
+  // `relative` knows the platform's rules (drive letters, case on Windows): empty means the root itself.
+  const rel = relative(repo.root, abs);
+  if (rel === '') throw new GitError(`path outside repository: ${p}`);
   if (!isInside(realish(repo.root), realish(abs))) throw new GitError(`path leads outside the repository: ${p}`);
-  return relative(repo.root, abs).split(sep).join('/');
+  return rel.split(sep).join('/');
 }
 
 /** File content at a revision (or the working tree). Returns null if the file does not exist there. */
@@ -102,7 +116,8 @@ export function readAt(repo: Repo, rev: string, path: string): string | null {
       return null;
     }
   }
-  return tryGit(repo.root, ['show', `${rev}:${path}`]);
+  if (!isSafeRev(rev)) return null;
+  return tryGit(repo.root, ['show', '--end-of-options', `${rev}:${path}`]);
 }
 
 /**
@@ -116,6 +131,7 @@ export function readManyAt(repo: Repo, pairs: { rev: string; path: string }[]): 
     const k = `${p.rev}\0${p.path}`;
     if (out.has(k)) continue;
     if (p.rev === WORKTREE) out.set(k, readAt(repo, WORKTREE, p.path));
+    else if (!isSafeRev(p.rev) || !isRepoRelativePath(p.path)) out.set(k, null);
     else {
       out.set(k, null);
       committed.push(p);

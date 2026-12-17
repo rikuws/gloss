@@ -4,7 +4,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import {
-  closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readSync,
+  closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, readSync,
   renameSync, statSync, unlinkSync, writeSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -13,28 +13,43 @@ import { parseEvent, SCHEMA_VERSION, type Actor, type LdEvent } from './schema.t
 
 export function storeDir(repo: Repo): string {
   const dir = join(repo.commonDir, 'reviewal');
-  if (!existsSync(dir)) migrateLegacyStore(repo, dir);
+  migrateLegacyStore(repo, dir);
   return dir;
 }
 
 /**
  * Reviewal was called LocalDelta until 2026-12-11. A repo reviewed before then keeps its notes in
- * `<git-common-dir>/localdelta` and `refs/notes/localdelta/*`: move them over once, on first use.
- * The Rust store in the IDE does the same, so whichever runs first migrates.
+ * `<git-common-dir>/localdelta` and `refs/notes/localdelta/*`: move them over (checked on every
+ * open; it costs a few `stat` calls). The
+ * Rust store in the app does the same, so whichever runs first migrates. The folder and the refs
+ * are handled separately: either can already be done (or, for fetched notes, never have existed).
  */
 function migrateLegacyStore(repo: Repo, dir: string): void {
   const legacy = join(repo.commonDir, 'localdelta');
-  if (!existsSync(legacy)) return;
-  try {
-    renameSync(legacy, dir);
-  } catch (err) {
-    if (!existsSync(dir)) throw err; // another process migrated it first
+  if (!existsSync(dir) && existsSync(legacy)) {
+    try {
+      renameSync(legacy, dir);
+    } catch (err) {
+      // Another process may have moved it first; otherwise carry on with an empty store.
+      if (!existsSync(dir)) process.stderr.write(`reviewal: could not move ${legacy} to ${dir}: ${(err as Error).message}\n`);
+    }
   }
+  const hasOldRefs = existsSync(join(repo.commonDir, 'refs/notes/localdelta')) || packedRefs(repo).includes('refs/notes/localdelta/');
+  if (!hasOldRefs) return;
   for (const name of ['events', 'blame']) {
     const old = tryGit(repo.root, ['rev-parse', '--verify', '--quiet', `refs/notes/localdelta/${name}`])?.trim();
     if (old && !tryGit(repo.root, ['rev-parse', '--verify', '--quiet', `refs/notes/reviewal/${name}`])?.trim()) {
-      tryGit(repo.root, ['update-ref', `refs/notes/reviewal/${name}`, old]);
+      // The zero old value makes git refuse if the ref appeared in the meantime.
+      tryGit(repo.root, ['update-ref', `refs/notes/reviewal/${name}`, old, '0'.repeat(old.length)]);
     }
+  }
+}
+
+function packedRefs(repo: Repo): string {
+  try {
+    return readFileSync(join(repo.commonDir, 'packed-refs'), 'utf8');
+  } catch {
+    return '';
   }
 }
 
@@ -121,30 +136,37 @@ function lockIsStale(path: string): boolean {
 }
 
 /**
- * Remove a lock whose writer died. Two waiters can both see a stale lock; if each simply
- * unlinked it, the second would delete the lock the first had just taken. So a waiter first
- * renames the lock to a name of its own (only one rename of a given file succeeds) and deletes
- * it only if what it got really is the stale one; a fresh lock caught by mistake goes back.
+ * Remove a lock whose writer died. Waiters must not each unlink (or rename away) what they
+ * believe is the stale lock: the second would take the fresh lock the first had just created.
+ * So breaking is itself exclusive: a waiter takes `events.lock.break` (O_EXCL), looks at the lock
+ * again, and removes it only if it is still stale. While the breaker is held nobody else removes
+ * a lock, so a lock seen stale inside it cannot have been replaced by a fresh one. A breaker left
+ * behind by a crash is removed by age; that needs two crashes in a row to race.
  */
 function breakStaleLock(lockPath: string): void {
   if (!lockIsStale(lockPath)) return;
-  const mine = `${lockPath}.stale-${process.pid}-${randomBytes(4).toString('hex')}`;
+  const breaker = `${lockPath}.break`;
   try {
-    renameSync(lockPath, mine);
+    closeSync(openSync(breaker, 'wx'));
   } catch {
-    return; // someone else got there first
+    if (lockIsStale(breaker)) try { unlinkSync(breaker); } catch { /* ignore */ }
+    return;
   }
-  if (!lockIsStale(mine)) {
-    try { linkSync(mine, lockPath); } catch { /* its place was taken meanwhile */ }
+  try {
+    if (lockIsStale(lockPath)) unlinkSync(lockPath);
+  } catch { /* ignore */ } finally {
+    try { unlinkSync(breaker); } catch { /* ignore */ }
   }
-  try { unlinkSync(mine); } catch { /* ignore */ }
 }
 
 function withLock<T>(lockPath: string, fn: () => T): T {
   const deadline = Date.now() + 5000;
+  // The lock holds its owner's token, so a writer only ever removes its own lock.
+  const token = `${process.pid}-${randomBytes(8).toString('hex')}`;
   for (;;) {
     try {
-      closeSync(openSync(lockPath, 'wx'));
+      const fd = openSync(lockPath, 'wx');
+      try { writeAll(fd, Buffer.from(token)); } finally { closeSync(fd); }
       break;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
@@ -156,7 +178,17 @@ function withLock<T>(lockPath: string, fn: () => T): T {
   try {
     return fn();
   } finally {
-    try { unlinkSync(lockPath); } catch { /* ignore */ }
+    try {
+      if (readFileSync(lockPath, 'utf8') === token) unlinkSync(lockPath);
+    } catch { /* ignore */ }
+  }
+}
+
+/** `writeSync` may write less than it was given: keep going until every byte is out. */
+function writeAll(fd: number, bytes: Buffer, position?: number): void {
+  let done = 0;
+  while (done < bytes.length) {
+    done += writeSync(fd, bytes, done, bytes.length - done, position === undefined ? null : position + done);
   }
 }
 
@@ -176,7 +208,7 @@ function appendDurably(path: string, data: string): void {
       if (last[0] !== 0x0a) bytes = Buffer.concat([Buffer.from('\n'), bytes]);
     }
     try {
-      writeSync(fd, bytes);
+      writeAll(fd, bytes);
       fsyncSync(fd);
     } catch (err) {
       try { ftruncateSync(fd, size); } catch { /* ignore */ }

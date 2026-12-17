@@ -144,7 +144,7 @@ function render() {
         if (keys.some((k) => hlLines.has(k))) cls.push('hl');
         if (keys.some((k) => stepLines.has(k))) cls.push('step-on');
         const c = state.composer;
-        if (c && c.path === f.path && ((c.side === 'new' && l.new >= c.start && l.new <= c.end) || (c.side === 'old' && l.kind === 'del' && l.old >= c.start && l.old <= c.end))) cls.push('sel');
+        if (c && c.path === (c.side === 'old' ? f.oldPath ?? f.path : f.path) && ((c.side === 'new' && l.new >= c.start && l.new <= c.end) || (c.side === 'old' && l.kind === 'del' && l.old >= c.start && l.old <= c.end))) cls.push('sel');
         const stepHere = keys.map((k) => stepStartAt.get(k)).find(Boolean);
         const code = el('td', { class: 'code', text: l.text });
         if (stepHere) code.append(el('span', { class: 'badge step-mark', text: stepHere.n, title: `Walkthrough step ${stepHere.n}` }));
@@ -162,7 +162,7 @@ function render() {
           for (const s of stepsAt.get(k) ?? []) if (!shown.has(s.id)) { shown.add(s.id); thread.push(renderStep(s)); }
           for (const a of notesAt.get(k) ?? []) if (!shown.has(a.id)) { shown.add(a.id); thread.push(renderNote(a)); }
         }
-        if (c && c.path === f.path && c.side === side && c.end === line) thread.push(renderComposer());
+        if (c && c.path === (side === 'old' ? f.oldPath ?? f.path : f.path) && c.side === side && c.end === line) thread.push(renderComposer());
         if (thread.length) tbody.append(el('tr', { class: 'thread' }, el('td', { colspan: 3 }, thread)));
       }
     }

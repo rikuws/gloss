@@ -94,7 +94,7 @@ export function record(ws: Workspace, o: { commit?: string; promptSummary?: stri
   const paths = o.paths.map((p) => repoPath(ws.repo, p));
   if (o.commit) {
     const commit = ws.rev(o.commit);
-    const parent = tryGit(ws.repo.root, ['rev-parse', '--verify', `${commit}^`])?.trim() ?? EMPTY_TREE;
+    const parent = tryGit(ws.repo.root, ['rev-parse', '--verify', '--end-of-options', `${commit}^`])?.trim() ?? EMPTY_TREE;
     const added = addedLines(ws, parent, commit, paths);
     let lines = 0;
     const entries = [...added].map(([path, ls]) => {
@@ -137,7 +137,7 @@ function writePending(ws: Workspace, recs: PendingRecord[]): void {
 /** Attach pending agent records to `rev` by matching added-line hashes. Newest record wins. */
 export function attach(ws: Workspace, rev: string): { commit: string; records: number; lines: number } {
   const commit = ws.rev(rev);
-  const parent = tryGit(ws.repo.root, ['rev-parse', '--verify', `${commit}^`])?.trim() ?? EMPTY_TREE;
+  const parent = tryGit(ws.repo.root, ['rev-parse', '--verify', '--end-of-options', `${commit}^`])?.trim() ?? EMPTY_TREE;
   const pending = readPending(ws).sort((a, b) => (a.ts < b.ts ? 1 : -1));
   if (!pending.length) return { commit, records: 0, lines: 0 };
   const added = addedLines(ws, parent, commit, []);

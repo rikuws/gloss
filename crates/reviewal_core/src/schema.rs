@@ -132,10 +132,14 @@ impl Event {
             EventBody::AnnotationAdd {
                 annotation_id,
                 anchor,
+                range,
                 ..
             } => {
                 validate_id(annotation_id, "annotationId")?;
                 validate_anchor(anchor)?;
+                if let Some(range) = range {
+                    validate_range(range, "annotation.range")?;
+                }
             }
             EventBody::AnnotationReply { annotation_id, .. }
             | EventBody::AnnotationResolve { annotation_id, .. }
@@ -145,7 +149,10 @@ impl Event {
             EventBody::HighlightAdd { anchor, .. } | EventBody::WalkthroughStep { anchor, .. } => {
                 validate_anchor(anchor)?;
             }
-            EventBody::HighlightClear { .. } | EventBody::WalkthroughCreate { .. } => {}
+            EventBody::WalkthroughCreate { range, .. } => {
+                validate_range(range, "walkthrough.range")?;
+            }
+            EventBody::HighlightClear { .. } => {}
         }
         Ok(())
     }
@@ -174,12 +181,36 @@ pub fn is_repo_relative(path: &str) -> bool {
         .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
+/// A revision as the log stores it: `WORKTREE`, a sha, or a ref expression such as `HEAD~1`.
+/// Revisions are handed to git, so one may not look like an option (leading `-`), hold
+/// whitespace or control characters, or contain `:` (which would turn `<rev>:<path>` into a
+/// different object name).
+pub fn is_safe_rev(rev: &str) -> bool {
+    !rev.is_empty()
+        && rev.chars().count() <= 255
+        && !rev.starts_with('-')
+        && !rev
+            .chars()
+            .any(|c| c == ':' || c == '\u{feff}' || c.is_whitespace() || c.is_control())
+}
+
+fn validate_range(range: &RevRange, what: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        is_safe_rev(&range.from) && is_safe_rev(&range.to),
+        "{what} must hold plain revisions"
+    );
+    Ok(())
+}
+
 fn validate_anchor(anchor: &Anchor) -> anyhow::Result<()> {
     anyhow::ensure!(
         is_repo_relative(&anchor.path),
         "anchor.path must be a normalized repository-relative path"
     );
-    anyhow::ensure!(!anchor.rev.is_empty(), "anchor.rev required");
+    anyhow::ensure!(
+        is_safe_rev(&anchor.rev),
+        "anchor.rev must be a plain revision"
+    );
     anyhow::ensure!(
         anchor.start_line >= 1 && anchor.end_line >= anchor.start_line,
         "anchor line range invalid"
@@ -208,6 +239,27 @@ mod tests {
             "C:/x",
         ] {
             assert!(!is_repo_relative(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn revisions_are_plain() {
+        for ok in ["WORKTREE", "HEAD", "HEAD~1", "main", "origin/main", "@{u}"] {
+            assert!(is_safe_rev(ok), "{ok}");
+        }
+        let long = "x".repeat(300);
+        for bad in [
+            "",
+            "-x",
+            "--output=/tmp/evil",
+            "a b",
+            "a\nb",
+            "a\rb",
+            "HEAD:x",
+            "a\0b",
+            &long,
+        ] {
+            assert!(!is_safe_rev(bad), "{bad:?}");
         }
     }
 

@@ -345,17 +345,20 @@ pub fn code_line_marked(
     cuts.sort_unstable();
     cuts.dedup();
     let mut runs: Vec<TextRun> = Vec::with_capacity(cuts.len());
+    // Both lists are sorted and the cuts only move forward: one cursor each, no rescans.
+    let covering = |list: &[(std::ops::Range<usize>, Hsla)], at: &mut usize, start, end| {
+        while list.get(*at).is_some_and(|(r, _)| !ok(r) || r.end <= start) {
+            *at += 1;
+        }
+        list.get(*at)
+            .filter(|(r, _)| r.start <= start && end <= r.end)
+            .map(|(_, c)| *c)
+    };
+    let (mut color_at, mut mark_at) = (0, 0);
     for pair in cuts.windows(2) {
         let (start, end) = (pair[0], pair[1]);
-        let color = colors
-            .iter()
-            .find(|(r, _)| ok(r) && r.start <= start && end <= r.end)
-            .map(|(_, c)| *c)
-            .unwrap_or(t.text);
-        let background = marks
-            .iter()
-            .find(|(r, _)| ok(r) && r.start <= start && end <= r.end)
-            .map(|(_, c)| *c);
+        let color = covering(colors, &mut color_at, start, end).unwrap_or(t.text);
+        let background = covering(marks, &mut mark_at, start, end);
         runs.push(TextRun {
             len: end - start,
             font: mono.clone(),

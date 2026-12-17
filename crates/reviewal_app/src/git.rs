@@ -68,7 +68,7 @@ pub fn head_label(root: &Path) -> Option<String> {
 /// with the default branch, unless HEAD is the default branch itself (then: uncommitted only).
 pub fn compute_base(root: &Path, walkthrough_from: Option<&str>) -> Option<ReviewBase> {
     if let Some(from) = walkthrough_from.filter(|f| *f != reviewal_core::schema::WORKTREE) {
-        if let Some(sha) = git(root, &["merge-base", from, "HEAD"]) {
+        if let Some(sha) = git(root, &["merge-base", "--end-of-options", from, "HEAD"]) {
             let head = git(root, &["rev-parse", "HEAD"])?;
             if sha != head {
                 return Some(ReviewBase {
@@ -224,7 +224,10 @@ pub fn parse_hunks(diff: &str) -> Vec<Hunk> {
     let mut hunks: Vec<Hunk> = Vec::new();
     let mut in_hunk = false;
     for line in diff.lines() {
-        if let Some(rest) = line.strip_prefix("@@ -") {
+        if line.starts_with("diff --git ") {
+            // A second file header (a type change is two diffs): its `---` line is not a removal.
+            in_hunk = false;
+        } else if let Some(rest) = line.strip_prefix("@@ -") {
             // "@@ -a[,b] +c[,d] @@"
             let Some((old, rest)) = rest.split_once(" +") else {
                 continue;
@@ -260,7 +263,7 @@ pub fn parse_hunks(diff: &str) -> Vec<Hunk> {
 /// The file's text at `rev`, if it exists there.
 pub fn show(root: &Path, rev: &str, path: &str) -> Option<String> {
     let out = command(root)
-        .args(["show", &format!("{rev}:{path}")])
+        .args(["show", "--end-of-options", &format!("{rev}:{path}")])
         .output()
         .ok()?;
     out.status
@@ -271,6 +274,16 @@ pub fn show(root: &Path, rev: &str, path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_file_header_is_not_a_removed_line() {
+        // A type change (file to symlink) is two diffs for one path.
+        let diff = "diff --git a/l b/l\ndeleted file mode 100644\n--- a/l\n+++ /dev/null\n@@ -1 +0,0 @@\n-text\ndiff --git a/l b/l\nnew file mode 120000\n--- /dev/null\n+++ b/l\n@@ -0,0 +1 @@\n+target\n";
+        let hunks = parse_hunks(diff);
+        assert_eq!(hunks.len(), 2);
+        assert_eq!(hunks[0].removed, ["text"]);
+        assert!(hunks[1].removed.is_empty());
+    }
 
     #[test]
     fn parses_zero_context_hunks() {

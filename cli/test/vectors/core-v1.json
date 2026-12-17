@@ -97,6 +97,14 @@
   {
    "input": "PASSWORD: abcdefghijkl.9",
    "expected": "PASSWORD: abcdefghijkl.9"
+  },
+  {
+   "input": "password=not-a-secret-password: mysecret123456",
+   "expected": "password=not-a-secret-password: [REDACTED]"
+  },
+  {
+   "input": "secret=aaaaaaaaaaaaaaaa.api_key=bbbbbbbbbbbb1 password: ünïcödé-secret=abcdefghijk12",
+   "expected": "secret=aaaaaaaaaaaaaaaa.api_key=[REDACTED] password: ünïcödé-secret=[REDACTED]"
   }
  ],
  "redactLines": [
@@ -168,6 +176,28 @@
     "-----BEGIN CERTIFICATE-----",
     "MIIB",
     "-----END CERTIFICATE-----"
+   ]
+  },
+  {
+   "input": [
+    "-----BEGIN RSA PRIVATE KEY-----",
+    "secret",
+    "                                        -----END RSA PRIVATE KEY-----"
+   ],
+   "expected": [
+    "[REDACTED]",
+    "[REDACTED]",
+    "[REDACTED]"
+   ]
+  },
+  {
+   "input": [
+    "-----BEGIN PRIVATE KEY-----AAAA-----END PRIVATE KEY-----",
+    "not a secret"
+   ],
+   "expected": [
+    "[REDACTED]",
+    "not a secret"
    ]
   }
  ],

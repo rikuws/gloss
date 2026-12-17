@@ -143,7 +143,17 @@ pub fn parse(text: &str) -> Settings {
     if text.trim().is_empty() {
         return settings;
     }
-    let value: Value = match serde_json::from_str(&strip_jsonc(text)) {
+    let stripped = match strip_jsonc(text) {
+        Ok(stripped) => stripped,
+        Err(problem) => {
+            settings.problems.push(problem.into());
+            return settings;
+        }
+    };
+    if stripped.trim().is_empty() {
+        return settings; // nothing but comments
+    }
+    let value: Value = match serde_json::from_str(&stripped) {
         Ok(value) => value,
         Err(err) => {
             settings.problems.push(format!(
@@ -161,17 +171,19 @@ pub fn parse(text: &str) -> Settings {
     let mut problems = Vec::new();
     let mut bad = |key: &str, want: &str| problems.push(format!("\"{key}\" must be {want}"));
 
-    if let Some(theme) = map.get("theme") {
-        let mode = match theme {
-            Value::Object(theme) => theme.get("mode").and_then(Value::as_str).or(Some("system")),
-            other => other.as_str(),
-        };
-        match mode.map(str::to_ascii_lowercase).as_deref() {
+    // `"theme": "dark"` or `"theme": { "mode": "dark" }`; null or no mode means the default.
+    let mode = match map.get("theme") {
+        Some(Value::Object(theme)) => theme.get("mode"),
+        other => other,
+    };
+    match mode {
+        None | Some(Value::Null) => {}
+        Some(mode) => match mode.as_str().map(str::to_ascii_lowercase).as_deref() {
             Some("system") => settings.theme = ThemeMode::System,
             Some("light" | "day" | "reviewal day") => settings.theme = ThemeMode::Day,
             Some("dark" | "night" | "reviewal night") => settings.theme = ThemeMode::Night,
             _ => bad("theme", "\"system\", \"light\" or \"dark\""),
-        }
+        },
     }
     for (key, slot) in [
         ("buffer_font_family", &mut settings.buffer_font_family),
@@ -196,10 +208,11 @@ pub fn parse(text: &str) -> Settings {
     }
     match map.get("agent") {
         None | Some(Value::Null) => {}
-        Some(Value::String(agent)) if !agent.trim().is_empty() => {
+        // A name Ask would not recognise is a typo to point out, not a preference to ignore.
+        Some(Value::String(agent)) if crate::ask::AgentKind::of_actor(agent).is_some() => {
             settings.agent = Some(agent.trim().to_string())
         }
-        Some(_) => bad("agent", "an agent name"),
+        Some(_) => bad("agent", "\"claude-code\", \"copilot-cli\" or \"codex\""),
     }
     match map.get("review_panel") {
         None | Some(Value::Null) => {}
@@ -219,8 +232,11 @@ pub fn parse(text: &str) -> Settings {
 }
 
 /// `text` with comments blanked out and trailing commas removed, so a strict JSON parser reads
-/// it. Line and column numbers are kept: every removed character becomes a space.
-fn strip_jsonc(text: &str) -> String {
+/// it. Line and column numbers are kept: every removed character becomes a space. A byte-order
+/// mark at the start (Windows editors write one) is dropped. A block comment that never closes
+/// is an error, not a silently empty file.
+fn strip_jsonc(text: &str) -> Result<String, &'static str> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     #[derive(PartialEq)]
     enum In {
         Code,
@@ -301,12 +317,25 @@ fn strip_jsonc(text: &str) -> String {
             }
         }
     }
-    out.into_iter().collect()
+    if state == In::Block {
+        return Err("has a /* comment that is never closed");
+    }
+    Ok(out.into_iter().collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Settings {
+        /// The defaults, plus the agent when `text` names one.
+        fn default_with_agent(text: &str) -> Settings {
+            Settings {
+                agent: text.contains("Claude-Code").then(|| "Claude-Code".into()),
+                ..Settings::default()
+            }
+        }
+    }
 
     #[test]
     fn the_template_is_the_defaults() {
@@ -364,12 +393,38 @@ mod tests {
             broken.problems
         );
         assert_eq!(parse("[1]").problems, vec!["must be a JSON object"]);
+
+        for wrong in [
+            r#"{"theme": {"mode": 123}}"#,
+            r#"{"theme": {"mode": true}}"#,
+            r#"{"theme": 7}"#,
+            r#"{"agent": "claud"}"#,
+        ] {
+            assert_eq!(parse(wrong).problems.len(), 1, "{wrong}");
+        }
+        for fine in [
+            r#"{"theme": null}"#,
+            r#"{"theme": {"mode": null}}"#,
+            r#"{"theme": {"light": "Reviewal Day"}}"#,
+            r#"{"agent": "Claude-Code"}"#,
+            "// only a comment",
+        ] {
+            assert_eq!(parse(fine), Settings::default_with_agent(fine), "{fine}");
+        }
+        assert_eq!(
+            parse("\u{feff}{\"theme\": \"dark\"}").theme,
+            ThemeMode::Night
+        );
+        let unclosed = parse("{ /* never closed \n \"theme\": \"dark\" }");
+        assert_eq!(unclosed.problems.len(), 1);
+        assert!(unclosed.problems[0].contains("never closed"));
+        assert_eq!(unclosed.theme, ThemeMode::System);
     }
 
     #[test]
     fn stripping_keeps_strings_and_positions() {
         let text = "{\"a\": \"x // y\", // gone\n \"b\": \"q\\\",}\",\n}";
-        let stripped = strip_jsonc(text);
+        let stripped = strip_jsonc(text).unwrap();
         assert_eq!(stripped.chars().count(), text.chars().count());
         let value: Value = serde_json::from_str(&stripped).unwrap();
         assert_eq!(value["a"], "x // y");

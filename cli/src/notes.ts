@@ -85,7 +85,7 @@ export function exportNotes(ws: Workspace): { events: number; commits: number } 
   }
   let added = 0;
   for (const [c, lines] of byCommit) {
-    if (tryGit(ws.repo.root, ['cat-file', '-e', `${c}^{commit}`]) === null) continue; // commit gone (gc'd)
+    if (tryGit(ws.repo.root, ['cat-file', '-e', '--end-of-options', `${c}^{commit}`]) === null) continue; // commit gone (gc'd)
     added += mergeNoteLines(ws.repo, EVENTS_REF, c, lines);
   }
   return { events: added, commits: byCommit.size };

@@ -11,7 +11,10 @@ impl FileView {
             return None;
         }
         let offset = self.list.scroll_px_offset_for_scrollbar().y.abs().min(max);
-        let thumb = (viewport * (viewport / (viewport + max))).max(px(28.));
+        // Never taller than the track, however small the window gets.
+        let thumb = (viewport * (viewport / (viewport + max)))
+            .max(px(28.))
+            .min(viewport);
         let top = (viewport - thumb) * (offset / max);
         Some((top, thumb, viewport, max))
     }

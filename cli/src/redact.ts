@@ -39,17 +39,20 @@ export function redact(text: string): string {
   return out;
 }
 
-const PEM_BEGIN = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
-const PEM_END = /-----END [A-Z ]*PRIVATE KEY-----/g;
+const PEM_BEGIN = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
+const PEM_END = /-----END [A-Z ]*PRIVATE KEY-----/;
+
+/** Index of the last match of `re` in `text`, or -1. A fresh regex each call: no shared `lastIndex`. */
+function lastIndexOf(text: string, re: RegExp): number {
+  let last = -1;
+  for (const m of text.matchAll(new RegExp(re.source, 'g'))) last = m.index;
+  return last;
+}
 
 /** Whether `text` ends inside a private key block: its last BEGIN marker has no END after it. */
 function leavesKeyOpen(text: string): boolean {
-  let begin = -1;
-  for (const m of text.matchAll(PEM_BEGIN)) begin = m.index;
-  if (begin < 0) return false;
-  let end = -1;
-  for (const m of text.matchAll(PEM_END)) end = m.index;
-  return end < begin;
+  const begin = lastIndexOf(text, PEM_BEGIN);
+  return begin >= 0 && lastIndexOf(text, PEM_END) < begin;
 }
 
 /**
@@ -64,7 +67,6 @@ export function redactLines(lines: readonly string[]): string[] {
       inKey = leavesKeyOpen(line);
       return redact(line);
     }
-    PEM_END.lastIndex = 0;
     const end = PEM_END.exec(line);
     if (!end) return REDACTED;
     const rest = line.slice(end.index + end[0].length);

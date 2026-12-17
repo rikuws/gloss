@@ -54,7 +54,7 @@ jobs:
         uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9
         with:
           toolchain: 1.94.0
-          components: rustfmt
+          components: rustfmt, clippy
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
@@ -67,6 +67,10 @@ jobs:
 
       - name: Check
         run: cargo check --workspace --all-targets --all-features
+
+      # The Reviewal crates are linted on Windows too; the old app is only checked there.
+      - name: Clippy (Reviewal crates)
+        run: cargo clippy -p reviewal_core -p reviewal_app --all-targets --all-features -- -D warnings
 
       - name: Test
         run: cargo test --workspace --all-features
