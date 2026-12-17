@@ -16,7 +16,7 @@ gaps from the list below and re-measures.
 
 ## Score
 
-Round 7 (2026-12-17): **33 of 48 items match, 11 are partial, 4 are missing.**
+Round 7 (2026-12-17): **35 of 48 items match, 9 are partial, 4 are missing.**
 Round 6 (2026-12-17): 32 of 48 match, 11 partial, 5 missing.
 Round 5 (2026-12-17): 30 of 48 match, 12 partial, 6 missing.
 Round 4 (2026-12-17): 28 of 48 match, 11 partial, 9 missing.
@@ -89,9 +89,9 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 34 | Step marker row above the current step | ✓ | |
 | 35 | Author ribbon from agent blame, falling back to note ranges | ✓ | |
 | 36 | Language servers: go to definition, references, hover, diagnostics | ✗ | The old Remiss app has an LSP client of our own to build on. |
-| 37 | Inline blame on the cursor line, pop-over with All / Threads / Commits | ◐ | Says who wrote the line; no pop-over. |
+| 37 | Inline blame on the cursor line, pop-over with All / Threads / Commits | ✓ | An agent's line names the agent, model and time; any other committed line names the commit's author. Resting on the hint opens the pop-over with All / Threads / Commits. "Open commit" opens the commit's page on the host, not an in-app commit view. |
 | 38 | Ask: composer in a card or under the selection, Switch agent, streamed answer, Stop, Try again, Dismiss | ✓ | Agents run exactly as in Reviewal (read-only, non-interactive). |
-| 39 | Composer input | ◐ | Types, pastes, moves by line. No IME, no soft wrap, no text selection. |
+| 39 | Composer input | ✓ | Wraps long questions; click, drag, double and triple click, Shift and word keys select; cut, copy, paste. Typing goes through the platform's text input, so dead keys and input methods compose in place (built to the interface, not yet tried with a real input method). No undo. |
 | 40 | ⌥A, ⌥R, ⌥[ and ⌥] | ✓ | |
 | 41 | Character-level cursor and selection, copy | ✓ | Click, drag, double click (word), triple click (line); arrows, ⌥ or Ctrl arrows by word, Home and End, ⌘↑ and ⌘↓, all with Shift to extend; select all; copy keeps the file's tabs. Removed lines cannot be selected. |
 | 42 | Right-click menu: Ask, navigation, Copy, Copy Permalink, File History, Reveal | ◐ | Ask, Copy, Copy Path, Copy Permalink to Line, Find in File, Reveal. Missing: Go to Definition and References (need a language server), File History. |

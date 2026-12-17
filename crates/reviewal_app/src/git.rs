@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 
 /// The revision the review compares against.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,6 +38,75 @@ pub fn git(root: &Path, args: &[&str]) -> Option<String> {
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
         .filter(|s| !s.is_empty())
+}
+
+/// The commit a line was last changed in, as `git blame` tells it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Commit {
+    pub sha: String,
+    pub author: String,
+    pub summary: String,
+    /// Seconds since 1970.
+    pub time: i64,
+}
+
+/// Who last committed each line of `path` as it is in the working tree (0-based; `None` for
+/// lines not committed yet).
+pub fn blame(root: &Path, path: &str) -> Vec<Option<Arc<Commit>>> {
+    git(root, &["blame", "--porcelain", "--", path])
+        .map(|out| parse_blame(&out))
+        .unwrap_or_default()
+}
+
+/// Porcelain blame: a header per line ("<sha> <old line> <new line> [<count>]"), the commit's
+/// fields the first time it appears, then the line itself after a tab.
+fn parse_blame(out: &str) -> Vec<Option<Arc<Commit>>> {
+    let mut commits: HashMap<String, Commit> = HashMap::new();
+    let mut lines: Vec<(usize, String)> = Vec::new();
+    let mut current: Option<String> = None;
+    for line in out.lines() {
+        if line.starts_with('\t') {
+            continue;
+        }
+        let (key, value) = line.split_once(' ').unwrap_or((line, ""));
+        if key.len() == 40 && key.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let at = value
+                .split(' ')
+                .nth(1)
+                .and_then(|n| n.parse::<usize>().ok());
+            if let Some(at) = at.filter(|at| *at > 0) {
+                lines.push((at - 1, key.to_string()));
+            }
+            commits.entry(key.to_string()).or_insert_with(|| Commit {
+                sha: key.to_string(),
+                author: String::new(),
+                summary: String::new(),
+                time: 0,
+            });
+            current = Some(key.to_string());
+            continue;
+        }
+        let Some(commit) = current.as_ref().and_then(|sha| commits.get_mut(sha)) else {
+            continue;
+        };
+        match key {
+            "author" => commit.author = value.to_string(),
+            "author-time" => commit.time = value.parse().unwrap_or(0),
+            "summary" => commit.summary = value.to_string(),
+            _ => {}
+        }
+    }
+    let shared: HashMap<String, Arc<Commit>> = commits
+        .into_iter()
+        // All zeros: the line is not committed yet.
+        .filter(|(sha, _)| sha.bytes().any(|b| b != b'0'))
+        .map(|(sha, commit)| (sha, Arc::new(commit)))
+        .collect();
+    let mut rows = vec![None; lines.iter().map(|(at, _)| at + 1).max().unwrap_or(0)];
+    for (at, sha) in lines {
+        rows[at] = shared.get(&sha).cloned();
+    }
+    rows
 }
 
 /// The repository that contains `dir`, found by walking up to the nearest `.git` without
@@ -273,6 +343,27 @@ pub fn show(root: &Path, rev: &str, path: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reads_porcelain_blame() {
+        let a = "a".repeat(40);
+        let zero = "0".repeat(40);
+        let out = format!(
+            "{a} 1 1 2\nauthor Dana\nauthor-mail <d@example.com>\nauthor-time 1700000000\n\
+             summary Harden tokens\nfilename a.ts\n\tauthor not a field\n{a} 2 2\n\tsecond\n\
+             {zero} 3 3 1\nauthor Not Committed Yet\nauthor-time 1700000001\nsummary x\n\tthird\n"
+        );
+        let rows = super::parse_blame(&out);
+        assert_eq!(rows.len(), 3);
+        let first = rows[0].as_ref().unwrap();
+        assert_eq!(
+            (first.author.as_str(), first.summary.as_str(), first.time),
+            ("Dana", "Harden tokens", 1_700_000_000)
+        );
+        assert!(std::sync::Arc::ptr_eq(first, rows[1].as_ref().unwrap()));
+        assert!(rows[2].is_none(), "not committed yet");
+        assert!(super::parse_blame("").is_empty());
+    }
+
     use super::*;
 
     #[test]

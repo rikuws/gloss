@@ -650,9 +650,14 @@ pub fn byline(actor: &Actor) -> (String, Option<String>) {
 
 /// "2 hours ago" from an ISO timestamp written by `toISOString()`.
 pub fn relative_time(iso: &str) -> String {
-    let Some(then) = millis_from_iso(iso) else {
-        return String::new();
-    };
+    match millis_from_iso(iso) {
+        Some(then) => ago(then),
+        None => String::new(),
+    }
+}
+
+/// "2 hours ago" for a moment given in milliseconds since 1970.
+pub fn ago(then: i64) -> String {
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)

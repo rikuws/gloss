@@ -34,6 +34,7 @@ use std::ops::Range;
 use std::time::{Duration, SystemTime};
 
 mod asking;
+mod blame;
 mod cards;
 mod find;
 mod menu;
@@ -227,6 +228,12 @@ pub struct FileView {
     blame: Vec<Option<Attribution>>,
     blame_generation: Option<u64>,
     blame_task: Option<Task<()>>,
+    /// The commit that last changed each line (0-based), from git blame.
+    commits: Vec<Option<std::sync::Arc<git::Commit>>>,
+    commits_task: Option<Task<()>>,
+    /// The origin remote, for links to commits.
+    remote: Option<String>,
+    blame_hover: Option<blame::BlameHover>,
     pending_reveal: Option<u32>,
     find: Option<FindBar>,
     /// Where the right-click menu is open, in window coordinates.
@@ -469,6 +476,10 @@ impl FileView {
             blame: Vec::new(),
             blame_generation: None,
             blame_task: None,
+            commits: Vec::new(),
+            commits_task: None,
+            remote: None,
+            blame_hover: None,
             pending_reveal: None,
             find: None,
             menu: None,
@@ -511,6 +522,7 @@ impl FileView {
                 this.doc = Some(doc);
                 this.loading = None;
                 this.blame_generation = None;
+                this.schedule_commits(cx);
                 this.refresh(cx);
                 this.refresh_find(cx);
                 if let Some(line) = this.pending_reveal.take() {
@@ -1173,7 +1185,6 @@ impl FileView {
             .copied()
             .flatten()
             .map(|slot| t.player(slot));
-        // Who wrote the cursor line, as a quiet hint after the code.
         let found = self
             .find
             .as_ref()
@@ -1200,25 +1211,10 @@ impl FileView {
                 .h_full()
                 .bg(selection_color)
         });
+        // Who wrote the cursor line, as a quiet hint after the code.
         let blame = is_cursor
-            .then(|| self.blame.get(ix).cloned().flatten())
-            .flatten()
-            .map(|a| match &a.model {
-                Some(model) => format!("{} with {model}", a.agent),
-                None => a.agent.clone(),
-            });
-        let blame = blame.map(|who| {
-            h_flex()
-                .pl(px(32.))
-                .gap(px(6.))
-                .flex_none()
-                .child(icon(Icon::Sparkle, 12., t.muted))
-                .child(
-                    small(who)
-                        .font_family(t.ui_font.clone())
-                        .text_color(t.muted),
-                )
-        });
+            .then(|| self.render_blame_hint(n, t, cx))
+            .flatten();
         let styled = code_line_marked(text, colors, &marks, t);
         // The laid-out text answers "which character is under the pointer" and "where does
         // the cursor go", whatever the font, the sideways scroll or the wrapping.
@@ -1240,8 +1236,8 @@ impl FileView {
         });
         let after = match (line_break, blame) {
             // Wrapped, the hint sits on a line of its own and the break is not drawn.
-            (_, blame) if self.metrics.2 => blame,
-            (None, blame) => blame,
+            (_, blame) if self.metrics.2 => blame.map(|hint| h_flex().child(hint)),
+            (None, None) => None,
             (line_break, blame) => Some(
                 h_flex()
                     .h_full()
