@@ -20,7 +20,8 @@ import { WORKTREE, type Actor } from './schema.ts';
 import { newId, storeDir } from './store.ts';
 import type { Workspace } from './workspace.ts';
 
-const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+/** The tree with nothing in it, to diff a first commit against. Asked of git: its name depends on the repository's hash. */
+const emptyTree = (ws: Workspace) => git(ws.repo.root, ['hash-object', '-t', 'tree', '--stdin'], '').trim();
 
 export interface BlameEntry {
   v: 1;
@@ -94,7 +95,7 @@ export function record(ws: Workspace, o: { commit?: string; promptSummary?: stri
   const paths = o.paths.map((p) => repoPath(ws.repo, p));
   if (o.commit) {
     const commit = ws.rev(o.commit);
-    const parent = tryGit(ws.repo.root, ['rev-parse', '--verify', '--end-of-options', `${commit}^`])?.trim() ?? EMPTY_TREE;
+    const parent = tryGit(ws.repo.root, ['rev-parse', '--verify', '--end-of-options', `${commit}^`])?.trim() ?? emptyTree(ws);
     const added = addedLines(ws, parent, commit, paths);
     let lines = 0;
     const entries = [...added].map(([path, ls]) => {
@@ -105,7 +106,7 @@ export function record(ws: Workspace, o: { commit?: string; promptSummary?: stri
     return { mode: 'commit', commit, files: entries.length, lines };
   }
   const base = headSha(ws.repo);
-  const added = addedLines(ws, base ?? EMPTY_TREE, WORKTREE, paths);
+  const added = addedLines(ws, base ?? emptyTree(ws), WORKTREE, paths);
   const rec: PendingRecord = { v: 1, id: newId('b'), ts: new Date().toISOString(), actor: ws.actor, base, files: {} };
   if (o.promptSummary) rec.prompt = redact(o.promptSummary).slice(0, 500);
   let lines = 0;
@@ -137,7 +138,7 @@ function writePending(ws: Workspace, recs: PendingRecord[]): void {
 /** Attach pending agent records to `rev` by matching added-line hashes. Newest record wins. */
 export function attach(ws: Workspace, rev: string): { commit: string; records: number; lines: number } {
   const commit = ws.rev(rev);
-  const parent = tryGit(ws.repo.root, ['rev-parse', '--verify', '--end-of-options', `${commit}^`])?.trim() ?? EMPTY_TREE;
+  const parent = tryGit(ws.repo.root, ['rev-parse', '--verify', '--end-of-options', `${commit}^`])?.trim() ?? emptyTree(ws);
   const pending = readPending(ws).sort((a, b) => (a.ts < b.ts ? 1 : -1));
   if (!pending.length) return { commit, records: 0, lines: 0 };
   const added = addedLines(ws, parent, commit, []);
@@ -194,7 +195,8 @@ export interface BlameLine {
  */
 export function blameFile(ws: Workspace, file: string, contents?: string): BlameLine[] {
   const path = repoPath(ws.repo, file);
-  const args = ['blame', '--porcelain', ...(contents !== undefined ? ['--contents', '-'] : []), '--', path];
+  // quotePath off: a non-ASCII file name arrives as it is, and so matches the path in the notes.
+  const args = ['-c', 'core.quotePath=false', 'blame', '--porcelain', ...(contents !== undefined ? ['--contents', '-'] : []), '--', path];
   const out = tryGit(ws.repo.root, args, contents);
   const result: BlameLine[] = [];
   if (out === null) {
@@ -205,7 +207,7 @@ export function blameFile(ws: Workspace, file: string, contents?: string): Blame
   const filenames = new Map<string, string>();
   let cur: { sha: string; orig: number; final: number } | null = null;
   for (const l of (out ?? '').split('\n')) {
-    const h = l.match(/^([0-9a-f]{40}) (\d+) (\d+)/);
+    const h = l.match(/^([0-9a-f]{40}|[0-9a-f]{64}) (\d+) (\d+)/); // SHA-1 or SHA-256
     if (h) {
       cur = { sha: h[1]!, orig: Number(h[2]), final: Number(h[3]) };
       continue;
