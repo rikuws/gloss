@@ -118,9 +118,6 @@ pub fn search(
         if cancelled() {
             break;
         }
-        if hits >= MAX_HITS {
-            return (results, true);
-        }
         let file = root.join(path);
         if std::fs::metadata(&file).map_or(true, |m| !m.is_file() || m.len() > MAX_FILE_BYTES) {
             continue;
@@ -133,7 +130,9 @@ pub fn search(
             continue;
         }
         let text = String::from_utf8_lossy(&bytes);
-        let (excerpts, found) = excerpts(&text, &pattern, MAX_HITS - hits);
+        // At the limit the remaining files are still read, with room for nothing: "there is
+        // more" is said only when there is.
+        let (excerpts, found, more) = excerpts(&text, &pattern, MAX_HITS - hits);
         if found > 0 {
             hits += found;
             results.push(FileResult {
@@ -142,12 +141,16 @@ pub fn search(
                 excerpts,
             });
         }
+        if more {
+            return (results, true);
+        }
     }
     (results, false)
 }
 
-/// The hit lines of `text` (at most `limit`) with their context, merged where they touch.
-fn excerpts(text: &str, pattern: &regex::Regex, limit: usize) -> (Vec<Excerpt>, usize) {
+/// The hit lines of `text` (at most `limit`) with their context, merged where they touch,
+/// how many there are, and whether the text has more hit lines than the limit let in.
+fn excerpts(text: &str, pattern: &regex::Regex, limit: usize) -> (Vec<Excerpt>, usize, bool) {
     let lines: Vec<String> = text
         .lines()
         .map(|line| {
@@ -160,6 +163,7 @@ fn excerpts(text: &str, pattern: &regex::Regex, limit: usize) -> (Vec<Excerpt>, 
         })
         .collect();
     let mut found: Vec<(usize, Vec<Range<usize>>)> = Vec::new();
+    let mut more = false;
     for (ix, line) in lines.iter().enumerate() {
         let matches: Vec<Range<usize>> = pattern
             .find_iter(line)
@@ -167,10 +171,11 @@ fn excerpts(text: &str, pattern: &regex::Regex, limit: usize) -> (Vec<Excerpt>, 
             .map(|m| m.range())
             .collect();
         if !matches.is_empty() {
-            found.push((ix, matches));
             if found.len() >= limit {
+                more = true;
                 break;
             }
+            found.push((ix, matches));
         }
     }
     let mut out: Vec<Excerpt> = Vec::new();
@@ -200,7 +205,7 @@ fn excerpts(text: &str, pattern: &regex::Regex, limit: usize) -> (Vec<Excerpt>, 
             .expect("every hit has an excerpt");
         excerpt.lines[ix + 1 - excerpt.first_line as usize].matches = matches.clone();
     }
-    (out, found.len())
+    (out, found.len(), more)
 }
 
 /// The text of the given (path, 1-based line) places, for lists of places found elsewhere
@@ -239,7 +244,7 @@ mod tests {
     use super::*;
 
     fn hit_lines(text: &str, query: &str, options: FindOptions) -> Vec<u32> {
-        let (found, _) = excerpts(text, &matcher(query, options).unwrap(), MAX_HITS);
+        let (found, _, _) = excerpts(text, &matcher(query, options).unwrap(), MAX_HITS);
         found
             .iter()
             .flat_map(|e| {
@@ -283,14 +288,15 @@ mod tests {
     fn excerpts_carry_context_and_merge_when_they_touch() {
         let text = (1..=20).map(|n| format!("line {n}\n")).collect::<String>();
         let plain = FindOptions::default();
-        let (found, hits) = excerpts(&text, &matcher("line 5", plain).unwrap(), MAX_HITS);
+        let (found, hits, more) = excerpts(&text, &matcher("line 5", plain).unwrap(), MAX_HITS);
+        assert!(!more);
         assert_eq!(hits, 1);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].first_line, 3);
         assert_eq!(found[0].lines.len(), 5);
         assert_eq!(found[0].lines[2].matches, vec![0..6]);
         // Hits on 5 and 8 share a line of context; 15 stands alone.
-        let (found, hits) = excerpts(
+        let (found, hits, _) = excerpts(
             &text,
             &matcher(
                 "line (5|8|15)$",
@@ -312,8 +318,12 @@ mod tests {
         );
         assert!(!found[0].lines[5].matches.is_empty(), "line 8 is a hit");
         // The limit counts hit lines.
-        let (_, hits) = excerpts(&text, &matcher("line", plain).unwrap(), 4);
-        assert_eq!(hits, 4);
+        let (_, hits, more) = excerpts(&text, &matcher("line", plain).unwrap(), 4);
+        assert_eq!((hits, more), (4, true));
+        // Exactly as many as fit: nothing was left out.
+        let lines = text.lines().count();
+        let (_, hits, more) = excerpts(&text, &matcher("line", plain).unwrap(), lines);
+        assert_eq!((hits, more), (lines, false));
     }
 
     #[test]
@@ -356,6 +366,15 @@ mod tests {
         assert!(search(&dir, &files, "needle", plain, &none, &|| false)
             .0
             .is_empty());
+        // The limit, reached inside the last file: said only when lines were left out.
+        let many = |n: usize| "needle\n".repeat(n);
+        std::fs::write(dir.join("src/a.ts"), many(MAX_HITS)).unwrap();
+        let (found, capped) = search(&dir, &files, "needle", plain, &all, &|| false);
+        assert_eq!((found[0].hits, capped), (MAX_HITS, false));
+        std::fs::write(dir.join("src/a.ts"), many(MAX_HITS + 1)).unwrap();
+        let (found, capped) = search(&dir, &files, "needle", plain, &all, &|| false);
+        assert_eq!((found[0].hits, capped), (MAX_HITS, true));
+        std::fs::write(dir.join("src/a.ts"), "one\ntwo needle\n").unwrap();
         let places = [("src/a.ts".to_string(), 2), ("gone.ts".to_string(), 1)];
         let found = lines(&dir, &places);
         assert_eq!(found[0].text, "two needle");

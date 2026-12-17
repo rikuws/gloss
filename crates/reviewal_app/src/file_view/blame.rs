@@ -64,7 +64,9 @@ pub(crate) fn commit_link(remote: &str, sha: &str) -> Option<String> {
     } else {
         let rest = remote.split_once("://")?.1;
         let rest = rest.rsplit_once('@').map(|(_, r)| r).unwrap_or(rest);
-        rest.split_once('/')?
+        let (host, repo) = rest.split_once('/')?;
+        // `ssh://git@host:22/…`: the port is the ssh server's, not the web site's.
+        (host.split_once(':').map_or(host, |(name, _)| name), repo)
     };
     Some(format!("https://{host}/{repo}/commit/{sha}"))
 }
@@ -418,6 +420,8 @@ mod tests {
         let want = Some("https://github.com/acme/app/commit/abc".to_string());
         assert_eq!(commit_link("git@github.com:acme/app.git", "abc"), want);
         assert_eq!(commit_link("https://u@github.com/acme/app\n", "abc"), want);
+        let ssh = "ssh://git@github.com:22/acme/app.git";
+        assert_eq!(commit_link(ssh, "abc"), want);
         assert_eq!(commit_link("/local/path", "abc"), None);
     }
 

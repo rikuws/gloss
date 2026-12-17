@@ -99,7 +99,8 @@ fn parse_blame(out: &str) -> Vec<Option<Arc<Commit>>> {
             continue;
         }
         let (key, value) = line.split_once(' ').unwrap_or((line, ""));
-        if key.len() == 40 && key.bytes().all(|b| b.is_ascii_hexdigit()) {
+        // SHA-1 or SHA-256 object names.
+        if matches!(key.len(), 40 | 64) && key.bytes().all(|b| b.is_ascii_hexdigit()) {
             let at = value
                 .split(' ')
                 .nth(1)
@@ -405,6 +406,10 @@ mod tests {
         assert!(std::sync::Arc::ptr_eq(first, rows[1].as_ref().unwrap()));
         assert!(rows[2].is_none(), "not committed yet");
         assert!(super::parse_blame("").is_empty());
+        // A SHA-256 repository names its commits with 64 digits.
+        let long = "b".repeat(64);
+        let rows = super::parse_blame(&format!("{long} 1 1 1\nauthor Eve\n\tline\n"));
+        assert_eq!(rows[0].as_ref().unwrap().author, "Eve");
     }
 
     use super::*;
