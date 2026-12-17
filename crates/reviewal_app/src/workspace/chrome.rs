@@ -207,7 +207,6 @@ impl Workspace {
             .child(body)
     }
 
-    /// "◆ 3 open notes · 1 blocker · 2 warnings" and, while an agent answers, "Claude answering · 12s".
     /// The panel's right edge: drag to resize, double-click for the default width.
     pub(super) fn render_panel_handle(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
@@ -302,6 +301,7 @@ impl Workspace {
         }
     }
 
+    /// "◆ 3 open notes · 1 blocker · 2 warnings" and, while an agent answers, "Claude answering · 12s".
     pub(super) fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx).clone();
         let mut bar = h_flex()
