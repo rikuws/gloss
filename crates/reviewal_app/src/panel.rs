@@ -5,6 +5,7 @@
 
 mod scrollbar;
 
+use crate::git::ReviewBase;
 use crate::review::{byline, color_slot, when, RepoReview, StepRef};
 use crate::theme::{readable, theme, NON_TEXT_MIN, TEXT_MIN};
 use crate::tree::{self, TreeRow};
@@ -14,10 +15,11 @@ use crate::ui::{
 };
 use gpui::prelude::*;
 use gpui::{
-    actions, div, px, relative, uniform_list, AnyElement, App, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, Hsla, Pixels, ScrollStrategy, Subscription,
+    actions, div, px, relative, uniform_list, AnyElement, App, Context, Div, Entity, EventEmitter,
+    FocusHandle, Focusable, FontWeight, Hsla, Pixels, ScrollStrategy, Stateful, Subscription,
     UniformListScrollHandle, Window,
 };
+use reviewal_core::state::Walkthrough;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -354,180 +356,30 @@ impl Render for ReviewPanel {
             .overflow_y_scroll()
             .pb(px(8.));
 
-        // ---- Restricted Mode: language servers stay off until the folder is trusted
         if review.intel.read(cx).restricted() {
-            header = header.child(
-                v_flex()
-                    .mx(px(8.))
-                    .mt(px(8.))
-                    .p(px(8.))
-                    .gap(px(4.))
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(t.border_variant)
-                    .bg(t.editor)
-                    .child(
-                        h_flex()
-                            .gap(px(6.))
-                            .child(icon(
-                                Icon::AlertTriangle,
-                                13.,
-                                readable(t.warning, t.editor, NON_TEXT_MIN),
-                            ))
-                            .child(
-                                small("Code intelligence is off").font_weight(FontWeight::SEMIBOLD),
-                            ),
-                    )
-                    .child(
-                        small(
-                            "This folder is in Restricted Mode, so go to definition, references \
-                             and hover info don't work until you trust it.",
-                        )
-                        .text_color(t.muted),
-                    )
-                    .child(
-                        h_flex().pt(px(2.)).child(
-                            button("trust-folder", "Trust Folder…")
-                                .style(ButtonStyle::Outlined)
-                                .tooltip("See what trusting allows, then trust this folder")
-                                .build(cx)
-                                .on_click(
-                                    cx.listener(|_, _, _, cx| cx.emit(PanelEvent::TrustFolder)),
-                                ),
-                        ),
-                    ),
-            );
+            header = header.child(Self::render_restricted_notice(cx));
         }
 
-        // ---- walkthrough
         if let Some(w) = review.walkthrough() {
-            let total = w.steps.len();
             let current = review.current_index();
-            let slot = color_slot(&w.actor);
-            let accent = t.player(slot);
-            let (author, model) = byline(&w.actor);
-            let (ago, exact) = when(&w.created_at);
-            let tip = format!("{}\n{exact}", w.title);
-            // The title lives in the window's review bar; the panel says whose walkthrough it is.
-            header = header.child(
-                v_flex()
-                    .px(px(12.))
-                    .pt(px(16.))
-                    .gap(px(6.))
-                    .child(overline(&format!("Walkthrough · {total} steps"), cx))
-                    .child(
-                        h_flex()
-                            .id("walkthrough-byline")
-                            .gap(px(6.))
-                            .flex_wrap()
-                            .child(avatar(&w.actor, slot, 16., cx))
-                            .child(small(author).text_color(t.text))
-                            .when_some(model, |d, m| d.child(readout(m, cx)))
-                            .child(readout(ago, cx))
-                            .tooltip(move |_, cx| tooltip(tip.clone(), cx)),
-                    ),
-            );
             let mut list = v_flex().px(px(6.)).pt(px(8.)).gap(px(1.));
-            for (i, s) in w.steps.iter().enumerate() {
+            for i in 0..w.steps.len() {
                 let ix = nav.len();
-                let step = StepRef {
+                nav.push(NavItem::Step(StepRef {
                     walkthrough_id: w.id.clone(),
                     index: i,
-                };
-                nav.push(NavItem::Step(step.clone()));
-                let is_current = current == Some(i);
-                let is_done = current.is_some_and(|c| i < c);
-                let title =
-                    keep_last_word(s.body.lines().next().unwrap_or("").trim_end_matches('.'));
-                let file = s.anchor.path.rsplit('/').next().unwrap_or(&s.anchor.path);
-                let loc = if s.anchor.end_line != s.anchor.start_line {
-                    format!("{file}:{}–{}", s.anchor.start_line, s.anchor.end_line)
-                } else {
-                    format!("{file}:{}", s.anchor.start_line)
-                };
-                // Square readout badges: done = signal check, current = author colour, ahead = hairline.
-                let badge_bg = if is_current { accent } else { t.panel };
-                let badge_fg = if is_current {
-                    readable(t.editor, badge_bg, TEXT_MIN)
-                } else if is_done {
-                    readable(t.signal, t.panel, TEXT_MIN)
-                } else {
-                    t.muted
-                };
-                let badge = div()
-                    .size(px(20.))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.))
-                    .bg(badge_bg)
-                    .border_1()
-                    .border_color(if is_current { badge_bg } else { t.border })
-                    .child(if is_done {
-                        icon(Icon::Check, 12., badge_fg)
-                    } else {
-                        div()
-                            .font_family(t.mono_font.clone())
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(badge_fg)
-                            .child((i + 1).to_string())
-                    });
-                let (bg, ring) = self.row_chrome(ix, focused, cx);
-                let hover = t.hover;
-                let body = s.body.clone();
-                list = list.child(
-                    h_flex()
-                        .id(("step", i))
-                        .gap(px(8.))
-                        .items_start()
-                        .px(px(6.))
-                        .py(px(6.))
-                        .rounded(px(6.))
-                        .cursor_pointer()
-                        .bg(if is_current { t.selected } else { bg })
-                        .border_1()
-                        .border_color(ring)
-                        .hover(move |d| d.bg(hover))
-                        .child(badge)
-                        .child(
-                            v_flex()
-                                .min_w_0()
-                                .flex_1()
-                                .gap(px(2.))
-                                .child(
-                                    label(title)
-                                        .text_color(if is_done { t.muted } else { t.text })
-                                        .line_clamp(2),
-                                )
-                                .child(readout(loc, cx)),
-                        )
-                        .tooltip(move |_, cx| tooltip(body.clone(), cx))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.selected = Some(ix);
-                            window.focus(&this.focus);
-                            this.activate(NavItem::Step(step.clone()), cx);
-                        })),
-                );
+                }));
+                list = list.child(self.render_step(w, i, ix, current, focused, cx));
             }
-            header = header.child(list).child(
-                h_flex()
-                    .px(px(12.))
-                    .pt(px(6.))
-                    .gap(px(4.))
-                    .child(readout("⌥[ ⌥]", cx))
-                    .child(small("previous and next step").text_color(t.muted)),
-            );
+            header = header
+                .child(Self::render_walkthrough_byline(w, cx))
+                .child(list)
+                .child(Self::render_step_keys_hint(cx));
         } else {
-            header = header.child(
-                v_flex().px(px(12.)).pt(px(16.)).gap(px(2.)).child(label("No walkthrough yet").text_color(t.text)).child(
-                    small("When an agent explains its change with `reviewal walkthrough`, its steps appear here.").text_color(t.muted),
-                ),
-            );
+            header = header.child(Self::render_no_walkthrough(cx));
         }
 
-        // ---- files: one tree, filtered to changed and annotated files unless "All" is on
+        // One tree, filtered to changed and annotated files unless "All" is on.
         let n_changed = {
             let mut set: HashSet<&str> = review
                 .changed_files
@@ -537,59 +389,9 @@ impl Render for ReviewPanel {
             set.extend(review.open_annotations().map(|a| a.anchor.path.as_str()));
             set.len()
         };
-        let compared = match &review.base {
-            Some(b) if b.label.starts_with("walkthrough base") => {
-                format!(
-                    "Compared with the walkthrough's start · {}",
-                    &b.sha[..b.sha.len().min(7)]
-                )
-            }
-            Some(b) => format!(
-                "Compared with {} · {}",
-                b.label,
-                &b.sha[..b.sha.len().min(7)]
-            ),
-            None => "Compared with your last commit".to_string(),
-        };
+        let compared = compared_with(review.base.as_ref());
         let show_all = self.show_all;
-        // Two-way switch: what changed (default) or every file in the repository.
-        let segment = |id: &'static str, text: String, selected: bool, cx: &mut Context<Self>| {
-            let hover = t.hover;
-            let tip = if selected {
-                "Showing these files"
-            } else {
-                "Switch the file tree (F)"
-            };
-            h_flex()
-                .id(id)
-                .px(px(6.))
-                .py(px(1.))
-                .rounded(px(4.))
-                .cursor_pointer()
-                .when(selected, |d| d.bg(t.selected))
-                .when(!selected, |d| d.hover(move |d| d.bg(hover)))
-                .child(small(text).text_color(if selected { t.text } else { t.muted }))
-                .tooltip(move |_, cx| tooltip(tip, cx))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !selected {
-                        this.toggle_all_files(cx);
-                    }
-                }))
-        };
-        let toggle = h_flex()
-            .gap(px(1.))
-            .p(px(1.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(t.border_variant)
-            .child(segment(
-                "show-changed",
-                format!("Changed {n_changed}"),
-                !show_all,
-                cx,
-            ))
-            .child(segment("show-all", "All".into(), show_all, cx));
-
+        let toggle = self.render_files_toggle(n_changed, cx);
         nav.extend((0..self.rows.len()).map(NavItem::Tree));
         self.nav = nav;
         if self.selected.is_some_and(|s| s >= self.nav.len()) {
@@ -678,5 +480,250 @@ impl Render for ReviewPanel {
                     )
                     .children(self.render_tree_scrollbar(&t, cx)),
             )
+    }
+}
+
+impl ReviewPanel {
+    /// Restricted Mode: language servers stay off until the folder is trusted.
+    fn render_restricted_notice(cx: &Context<Self>) -> Div {
+        let t = theme(cx);
+        v_flex()
+            .mx(px(8.))
+            .mt(px(8.))
+            .p(px(8.))
+            .gap(px(4.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(t.border_variant)
+            .bg(t.editor)
+            .child(
+                h_flex()
+                    .gap(px(6.))
+                    .child(icon(
+                        Icon::AlertTriangle,
+                        13.,
+                        readable(t.warning, t.editor, NON_TEXT_MIN),
+                    ))
+                    .child(small("Code intelligence is off").font_weight(FontWeight::SEMIBOLD)),
+            )
+            .child(
+                small(
+                    "This folder is in Restricted Mode, so go to definition, references \
+                     and hover info don't work until you trust it.",
+                )
+                .text_color(t.muted),
+            )
+            .child(
+                h_flex().pt(px(2.)).child(
+                    button("trust-folder", "Trust Folder…")
+                        .style(ButtonStyle::Outlined)
+                        .tooltip("See what trusting allows, then trust this folder")
+                        .build(cx)
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(PanelEvent::TrustFolder))),
+                ),
+            )
+    }
+
+    /// Whose walkthrough this is. The title lives in the window's review bar.
+    fn render_walkthrough_byline(w: &Walkthrough, cx: &Context<Self>) -> Div {
+        let t = theme(cx);
+        let total = w.steps.len();
+        let slot = color_slot(&w.actor);
+        let (author, model) = byline(&w.actor);
+        let (ago, exact) = when(&w.created_at);
+        let tip = format!("{}\n{exact}", w.title);
+        v_flex()
+            .px(px(12.))
+            .pt(px(16.))
+            .gap(px(6.))
+            .child(overline(&format!("Walkthrough · {total} steps"), cx))
+            .child(
+                h_flex()
+                    .id("walkthrough-byline")
+                    .gap(px(6.))
+                    .flex_wrap()
+                    .child(avatar(&w.actor, slot, 16., cx))
+                    .child(small(author).text_color(t.text))
+                    .when_some(model, |d, m| d.child(readout(m, cx)))
+                    .child(readout(ago, cx))
+                    .tooltip(move |_, cx| tooltip(tip.clone(), cx)),
+            )
+    }
+
+    /// One step of the walkthrough; `ix` is its place among the navigable rows.
+    fn render_step(
+        &self,
+        w: &Walkthrough,
+        i: usize,
+        ix: usize,
+        current: Option<usize>,
+        focused: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let t = theme(cx);
+        let s = &w.steps[i];
+        let accent = t.player(color_slot(&w.actor));
+        let step = StepRef {
+            walkthrough_id: w.id.clone(),
+            index: i,
+        };
+        let is_current = current == Some(i);
+        let is_done = current.is_some_and(|c| i < c);
+        let title = keep_last_word(s.body.lines().next().unwrap_or("").trim_end_matches('.'));
+        let file = s.anchor.path.rsplit('/').next().unwrap_or(&s.anchor.path);
+        let loc = if s.anchor.end_line != s.anchor.start_line {
+            format!("{file}:{}–{}", s.anchor.start_line, s.anchor.end_line)
+        } else {
+            format!("{file}:{}", s.anchor.start_line)
+        };
+        // Square readout badges: done = signal check, current = author colour, ahead = hairline.
+        let badge_bg = if is_current { accent } else { t.panel };
+        let badge_fg = if is_current {
+            readable(t.editor, badge_bg, TEXT_MIN)
+        } else if is_done {
+            readable(t.signal, t.panel, TEXT_MIN)
+        } else {
+            t.muted
+        };
+        let badge = div()
+            .size(px(20.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.))
+            .bg(badge_bg)
+            .border_1()
+            .border_color(if is_current { badge_bg } else { t.border })
+            .child(if is_done {
+                icon(Icon::Check, 12., badge_fg)
+            } else {
+                div()
+                    .font_family(t.mono_font.clone())
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(badge_fg)
+                    .child((i + 1).to_string())
+            });
+        let (bg, ring) = self.row_chrome(ix, focused, cx);
+        let hover = t.hover;
+        let body = s.body.clone();
+        h_flex()
+            .id(("step", i))
+            .gap(px(8.))
+            .items_start()
+            .px(px(6.))
+            .py(px(6.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .bg(if is_current { t.selected } else { bg })
+            .border_1()
+            .border_color(ring)
+            .hover(move |d| d.bg(hover))
+            .child(badge)
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .gap(px(2.))
+                    .child(
+                        label(title)
+                            .text_color(if is_done { t.muted } else { t.text })
+                            .line_clamp(2),
+                    )
+                    .child(readout(loc, cx)),
+            )
+            .tooltip(move |_, cx| tooltip(body.clone(), cx))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.selected = Some(ix);
+                window.focus(&this.focus);
+                this.activate(NavItem::Step(step.clone()), cx);
+            }))
+    }
+
+    fn render_step_keys_hint(cx: &Context<Self>) -> Div {
+        let t = theme(cx);
+        h_flex()
+            .px(px(12.))
+            .pt(px(6.))
+            .gap(px(4.))
+            .child(readout("⌥[ ⌥]", cx))
+            .child(small("previous and next step").text_color(t.muted))
+    }
+
+    fn render_no_walkthrough(cx: &Context<Self>) -> Div {
+        let t = theme(cx);
+        v_flex()
+            .px(px(12.))
+            .pt(px(16.))
+            .gap(px(2.))
+            .child(label("No walkthrough yet").text_color(t.text))
+            .child(
+                small(
+                    "When an agent explains its change with `reviewal walkthrough`, its steps \
+                     appear here.",
+                )
+                .text_color(t.muted),
+            )
+    }
+
+    /// Two-way switch: what changed (default) or every file in the repository.
+    fn render_files_toggle(&self, n_changed: usize, cx: &Context<Self>) -> Div {
+        let t = theme(cx);
+        let show_all = self.show_all;
+        let segment = |id: &'static str, text: String, selected: bool, cx: &Context<Self>| {
+            let hover = t.hover;
+            let tip = if selected {
+                "Showing these files"
+            } else {
+                "Switch the file tree (F)"
+            };
+            h_flex()
+                .id(id)
+                .px(px(6.))
+                .py(px(1.))
+                .rounded(px(4.))
+                .cursor_pointer()
+                .when(selected, |d| d.bg(t.selected))
+                .when(!selected, |d| d.hover(move |d| d.bg(hover)))
+                .child(small(text).text_color(if selected { t.text } else { t.muted }))
+                .tooltip(move |_, cx| tooltip(tip, cx))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !selected {
+                        this.toggle_all_files(cx);
+                    }
+                }))
+        };
+        h_flex()
+            .gap(px(1.))
+            .p(px(1.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(t.border_variant)
+            .child(segment(
+                "show-changed",
+                format!("Changed {n_changed}"),
+                !show_all,
+                cx,
+            ))
+            .child(segment("show-all", "All".into(), show_all, cx))
+    }
+}
+
+/// What the changes are measured against, for the line under "Files".
+fn compared_with(base: Option<&ReviewBase>) -> String {
+    match base {
+        Some(b) if b.label.starts_with("walkthrough base") => {
+            format!(
+                "Compared with the walkthrough's start · {}",
+                &b.sha[..b.sha.len().min(7)]
+            )
+        }
+        Some(b) => format!(
+            "Compared with {} · {}",
+            b.label,
+            &b.sha[..b.sha.len().min(7)]
+        ),
+        None => "Compared with your last commit".to_string(),
     }
 }
