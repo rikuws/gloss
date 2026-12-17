@@ -15,8 +15,8 @@ use crate::review::{RepoReview, ReviewEvent, StepRef};
 use crate::settings::{settings, MAX_PANEL_WIDTH, MIN_PANEL_WIDTH};
 use crate::theme::{readable, theme, Theme, NON_TEXT_MIN, TEXT_MIN};
 use crate::ui::{
-    button, h_flex, icon, icon_button, key_label, label, readout, small, tooltip, v_flex,
-    ButtonStyle, Icon,
+    button, h_flex, icon, icon_button, key_label, label, menu_item, menu_separator, readout, small,
+    tooltip, v_flex, ButtonStyle, Icon,
 };
 use gpui::prelude::*;
 use gpui::{

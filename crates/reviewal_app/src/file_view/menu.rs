@@ -67,21 +67,9 @@ impl FileView {
     ) -> impl IntoElement {
         let multi = self.selected_lines().is_some_and(|(a, b)| a != b);
         let agent = ask::preferred(&self.review.read(cx).state, settings(cx).agent.as_deref());
-        let hover = t.hover;
-        let item = |id: &'static str, text: String, key: Option<String>| {
-            h_flex()
-                .id(id)
-                .h(px(26.))
-                .px(px(8.))
-                .gap(px(16.))
-                .rounded(px(4.))
-                .cursor_pointer()
-                .hover(move |d| d.bg(hover))
-                .child(small(text).text_size(px(13.)))
-                .child(div().flex_1())
-                .children(key.map(|k| readout(k, cx)))
-        };
-        let separator = || div().h(px(1.)).my(px(4.)).bg(t.border_variant);
+        let item =
+            |id: &'static str, text: String, key: Option<String>| menu_item(id, text, key, cx);
+        let separator = || menu_separator(t);
         let close = |this: &mut Self, cx: &mut Context<Self>| {
             this.menu = None;
             cx.notify();

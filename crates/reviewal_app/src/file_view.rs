@@ -15,8 +15,8 @@ use crate::settings::settings;
 use crate::syntax::{self, LineColors};
 use crate::theme::{blend, readable, theme, Theme, NON_TEXT_MIN, TEXT_MIN};
 use crate::ui::{
-    avatar, button, chip, h_flex, icon, icon_button, keep_last_word, key_label, label, readout,
-    small, tooltip, v_flex, ButtonStyle, Icon,
+    avatar, button, chip, h_flex, icon, icon_button, keep_last_word, key_label, label, menu_item,
+    menu_separator, readout, small, tooltip, v_flex, ButtonStyle, Icon,
 };
 use gpui::prelude::*;
 use gpui::{

@@ -302,6 +302,33 @@ impl Render for TooltipView {
     }
 }
 
+/// One row of a pop-up menu: what it does and, when a key does the same, that key.
+/// The caller adds what a click does.
+pub fn menu_item(
+    id: &'static str,
+    text: impl Into<SharedString>,
+    key: Option<String>,
+    cx: &App,
+) -> Stateful<Div> {
+    let hover = theme(cx).hover;
+    h_flex()
+        .id(id)
+        .h(px(26.))
+        .px(px(8.))
+        .gap(px(16.))
+        .rounded(px(4.))
+        .cursor_pointer()
+        .hover(move |d| d.bg(hover))
+        .child(small(text).text_size(px(13.)))
+        .child(div().flex_1())
+        .children(key.map(|k| readout(k, cx)))
+}
+
+/// The hairline between groups of menu items.
+pub fn menu_separator(t: &Theme) -> Div {
+    div().h(px(1.)).my(px(4.)).bg(t.border_variant)
+}
+
 /// A small on/off switch for a search option ("Aa", ".*"): a mono label, outlined when on.
 /// The caller adds what a click does.
 pub fn option_toggle(

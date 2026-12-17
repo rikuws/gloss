@@ -9,21 +9,10 @@ impl Workspace {
         let (position, pane, ix) = self.tab_menu?;
         let tab = self.panes.get(pane)?.tabs.get(ix)?;
         let t = theme(cx).clone();
-        let hover = t.hover;
         let item = |id: &'static str, text: &'static str, key: Option<String>| {
-            h_flex()
-                .id(id)
-                .h(px(26.))
-                .px(px(8.))
-                .gap(px(16.))
-                .rounded(px(4.))
-                .cursor_pointer()
-                .hover(move |d| d.bg(hover))
-                .child(small(text).text_size(px(13.)))
-                .child(div().flex_1())
-                .children(key.map(|k| readout(k, cx)))
+            menu_item(id, text, key, cx)
         };
-        let separator = || div().h(px(1.)).my(px(4.)).bg(t.border_variant);
+        let separator = || menu_separator(&t);
         let pin = if tab.pinned { "Unpin Tab" } else { "Pin Tab" };
         let path = tab.path.clone();
         let menu = v_flex()
