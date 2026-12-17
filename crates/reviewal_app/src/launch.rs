@@ -134,6 +134,8 @@ impl Request {
 
 /// What starting up found: this is the instance, another one took the request, or there is no
 /// way to tell here (each launch then gets its own window).
+// Without a socket (not Unix) every launch is `Alone`.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub enum Instance {
     Primary(Primary),
     Forwarded,
@@ -163,7 +165,7 @@ impl Primary {
 }
 
 impl Socket {
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn path(&self) -> &Path {
         &self.path
     }
