@@ -36,7 +36,15 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 Settings live in `~/.config/reviewal/settings.json` (`%APPDATA%\Reviewal` on Windows); ⌘,
 creates the file with every key commented out and opens it.
 
-Releases are built on a Mac: see `crates/reviewal_app/RELEASING.md`.
+## Documentation
+
+- `docs/building.md`: what to install on macOS, Linux and Windows, the checks CI runs, and how
+  to set up a state to look at.
+- `docs/architecture.md`: the event log, the two crates and the CLI, and how they stay in step.
+- `docs/settings.md`: every setting, the keys, and which language servers are used.
+- `cli/README.md`: the `reviewal` command, its MCP and language servers, and what leaves the
+  machine.
+- `crates/reviewal_app/RELEASING.md`: building, signing and publishing a release from a Mac.
 
 ## Privacy
 
