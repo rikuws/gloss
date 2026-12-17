@@ -84,7 +84,10 @@ test('agent blame reads a SHA-256 repository', async (t) => {
     return t.skip('this git cannot create SHA-256 repositories');
   }
   const dir = join(r.dir, 'inner');
-  const g = (...args: string[]) => sh(dir, 'git', ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args]);
+  const g = (...args: string[]) => sh(dir, 'git', args);
+  g('config', 'user.name', 'Test Human');
+  g('config', 'user.email', 'test@example.invalid');
+  g('config', 'commit.gpgsign', 'false');
   writeFileSync(join(dir, 'a.ts'), 'one\n');
   g('add', '-A');
   g('commit', '-q', '-m', 'init');
