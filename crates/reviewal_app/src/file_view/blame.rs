@@ -59,14 +59,7 @@ fn agent_line(a: &Attribution) -> String {
 
 /// The web page of commit `sha` for the usual hosts, from a git remote URL.
 pub(crate) fn commit_link(remote: &str, sha: &str) -> Option<String> {
-    let remote = remote.trim().trim_end_matches(".git");
-    let (host, repo) = if let Some(rest) = remote.strip_prefix("git@") {
-        rest.split_once(':')?
-    } else {
-        let rest = remote.split_once("://")?.1;
-        let rest = rest.rsplit_once('@').map_or(rest, |(_, r)| r);
-        rest.split_once('/')?
-    };
+    let (host, repo) = git::remote_host_and_repo(remote)?;
     Some(format!("https://{host}/{repo}/commit/{sha}"))
 }
 

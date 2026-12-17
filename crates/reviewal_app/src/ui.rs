@@ -3,7 +3,7 @@
 //! Type scale (information never goes below 12px, overlines excepted):
 //!   body 14 · byline 14 semibold · readout 12 mono muted · overline 11 mono caps · chip 12 mono
 
-use crate::theme::{blend, readable, theme, NON_TEXT_MIN, TEXT_MIN};
+use crate::theme::{blend, readable, theme, Theme, NON_TEXT_MIN, TEXT_MIN};
 use gpui::prelude::*;
 use gpui::{div, px, AnyView, App, Div, FontWeight, Hsla, SharedString, Stateful, Window};
 use reviewal_core::{Actor, ActorKind};
@@ -300,6 +300,41 @@ impl Render for TooltipView {
                 .child(self.0.clone()),
         )
     }
+}
+
+/// A small on/off switch for a search option ("Aa", ".*"): a mono label, outlined when on.
+/// The caller adds what a click does.
+pub fn option_toggle(
+    id: &'static str,
+    text: &'static str,
+    hint: &'static str,
+    on: bool,
+    t: &Theme,
+) -> Stateful<Div> {
+    let (selected, hover) = (t.selected, t.hover);
+    div()
+        .id(id)
+        .h(px(24.))
+        .min_w(px(26.))
+        .px(px(5.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(if on {
+            readable(t.border_focused, t.editor, NON_TEXT_MIN)
+        } else {
+            gpui::transparent_black()
+        })
+        .when(on, |d| d.bg(selected))
+        .hover(move |d| d.bg(hover))
+        .cursor_pointer()
+        .font_family(t.mono_font.clone())
+        .text_size(px(12.))
+        .text_color(if on { t.text } else { t.muted })
+        .child(text)
+        .tooltip(move |_, cx| tooltip(hint, cx))
 }
 
 /// A key with this platform's command modifier, as menus and buttons show it: ⌘C or Ctrl-C.
