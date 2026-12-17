@@ -33,6 +33,7 @@ mod chrome;
 mod code;
 mod modals;
 mod panes;
+mod tabs;
 
 use panes::{Pane, PaneResize};
 
