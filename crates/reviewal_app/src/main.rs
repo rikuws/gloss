@@ -83,6 +83,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-up", fv::SelectUp, Some("FileView")),
         KeyBinding::new("shift-down", fv::SelectDown, Some("FileView")),
         KeyBinding::new("secondary-c", fv::Copy, Some("FileView")),
+        KeyBinding::new("secondary-f", fv::Find, Some("FileView")),
     ]);
 }
 
@@ -108,7 +109,13 @@ fn menus() -> Vec<Menu> {
         },
         Menu {
             name: "Edit".into(),
-            items: vec![MenuItem::action("Copy", file_view::Copy)],
+            items: vec![
+                MenuItem::action("Copy", file_view::Copy),
+                MenuItem::action("Copy Path", file_view::CopyPath),
+                MenuItem::action("Copy Permalink to Line", file_view::CopyPermalink),
+                MenuItem::separator(),
+                MenuItem::action("Find in File", file_view::Find),
+            ],
         },
         Menu {
             name: "View".into(),

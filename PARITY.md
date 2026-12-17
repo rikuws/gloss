@@ -16,7 +16,8 @@ gaps from the list below and re-measures.
 
 ## Score
 
-Round 1 (2026-12-17): **24 of 45 items match, 8 are partial, 13 are missing.**
+Round 2 (2026-12-17): **24 of 45 items match, 11 are partial, 10 are missing.**
+Round 1 (2026-12-17): 24 match, 8 partial, 13 missing.
 
 Counted from the table below. "Match" means the behaviour and the look agree with Reviewal's code
 and `DESIGN.md` on the demo repository (`scripts/reviewal-demo-repo.sh`), checked by eye on
@@ -53,7 +54,7 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 15 | Menus: File, Edit, View, Go, Review, Window, Help | ◐ | File, Edit, View, Go, Review exist. Not seen on macOS yet. |
 | 16 | Reviewal Night / Day following the system | ✓ | Same values as `reviewal.json`; `REVIEWAL_THEME` overrides. |
 | 17 | Geist and Geist Mono bundled | ✓ | |
-| 18 | Scrollbars | ✗ | GPUI has none built in. |
+| 18 | Scrollbars | ◐ | Our own thumb in the file view, draggable. Missing: the review panel, and diff or note marks on the track. |
 | 19 | Resizable panel, dock left or right | ✗ | Fixed at 300 px on the left; ⌘B hides it. |
 | 20 | Restricted-mode notice with "Trust Folder…" | ✗ | Only meaningful with language servers. |
 
@@ -87,8 +88,8 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 39 | Composer input | ◐ | Types, pastes, moves by line. No IME, no soft wrap, no text selection. |
 | 40 | ⌥A, ⌥R, ⌥[ and ⌥] | ✓ | |
 | 41 | Character-level cursor and selection, copy | ✗ | Selection is by whole lines. |
-| 42 | Right-click menu: Ask, navigation, Copy, Copy Permalink, File History, Reveal | ✗ | |
-| 43 | Find in file, find in project | ✗ | |
+| 42 | Right-click menu: Ask, navigation, Copy, Copy Permalink, File History, Reveal | ◐ | Ask, Copy, Copy Path, Copy Permalink to Line, Find in File, Reveal. Missing: Go to Definition and References (need a language server), File History. |
+| 43 | Find in file, find in project | ◐ | Find in file (⌘F, Enter and Shift-Enter, match count), case-insensitive only. Missing: regex and case toggles, find in project. |
 | 44 | Soft wrap and horizontal scrolling for long lines | ✗ | Long lines are clipped. |
 
 ### Shipping

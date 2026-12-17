@@ -11,7 +11,10 @@ use gpui::{
 
 pub enum InputEvent {
     Submit,
+    /// Shift-Enter in a single-line input (e.g. "previous match").
+    SubmitBack,
     Cancel,
+    Changed,
 }
 
 pub struct TextInput {
@@ -19,6 +22,8 @@ pub struct TextInput {
     /// Byte offset of the caret.
     cursor: usize,
     placeholder: SharedString,
+    /// Single-line inputs never take a newline: Shift-Enter is reported instead.
+    single_line: bool,
     focus: FocusHandle,
 }
 
@@ -36,8 +41,14 @@ impl TextInput {
             text: String::new(),
             cursor: 0,
             placeholder: placeholder.into(),
+            single_line: false,
             focus: cx.focus_handle(),
         }
+    }
+
+    pub fn single_line(mut self) -> Self {
+        self.single_line = true;
+        self
     }
 
     pub fn text(&self) -> &str {
@@ -115,7 +126,14 @@ impl TextInput {
         let k = &event.keystroke;
         let m = k.modifiers;
         let command = m.platform || m.control;
+        let before = self.text.len();
+        let before_text = (self.text.len() < 256).then(|| self.text.clone());
         match k.key.as_str() {
+            "enter" if m.shift && self.single_line => {
+                cx.emit(InputEvent::SubmitBack);
+                cx.stop_propagation();
+                return;
+            }
             "enter" if m.shift => self.insert("\n"),
             "enter" => {
                 cx.emit(InputEvent::Submit);
@@ -160,7 +178,12 @@ impl TextInput {
             "end" => self.cursor = self.line_end(),
             "v" if command => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    self.insert(&text.replace("\r\n", "\n"));
+                    let text = text.replace("\r\n", "\n");
+                    self.insert(&if self.single_line {
+                        text.replace('\n', " ")
+                    } else {
+                        text
+                    });
                 }
             }
             "c" if command => cx.write_to_clipboard(ClipboardItem::new_string(self.text.clone())),
@@ -174,6 +197,9 @@ impl TextInput {
                 }
                 _ => return,
             },
+        }
+        if before != self.text.len() || before_text.is_some_and(|t| t != self.text) {
+            cx.emit(InputEvent::Changed);
         }
         cx.stop_propagation();
         cx.notify();

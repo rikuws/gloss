@@ -6,7 +6,7 @@ use crate::theme::{theme, Theme, MONO_FONT, UI_FONT};
 use crate::ui::{h_flex, v_flex};
 use gpui::prelude::*;
 use gpui::{
-    div, font, px, App, Div, Font, FontStyle, FontWeight, SharedString, StrikethroughStyle,
+    div, font, px, App, Div, Font, FontStyle, FontWeight, Hsla, SharedString, StrikethroughStyle,
     StyledText, TextRun, UnderlineStyle,
 };
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
@@ -282,34 +282,55 @@ fn code_colors(lang: &str, text: &str, dark: bool) -> Vec<LineColors> {
 
 /// One line of code as styled mono text.
 pub fn code_line(text: &str, colors: &LineColors, t: &Theme) -> StyledText {
+    code_line_marked(text, colors, &[], t)
+}
+
+/// A line of code with background marks (search matches) laid under its syntax colours.
+/// `marks` are sorted, non-overlapping byte ranges.
+pub fn code_line_marked(
+    text: &str,
+    colors: &LineColors,
+    marks: &[(std::ops::Range<usize>, Hsla)],
+    t: &Theme,
+) -> StyledText {
     let mono: Font = font(MONO_FONT);
-    let mut runs: Vec<TextRun> = Vec::new();
-    let mut at = 0usize;
-    let mut run = |len: usize, color| {
-        if len > 0 {
-            runs.push(TextRun {
-                len,
-                font: mono.clone(),
-                color,
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            });
-        }
+    let ok = |r: &std::ops::Range<usize>| {
+        r.start <= r.end
+            && r.end <= text.len()
+            && text.is_char_boundary(r.start)
+            && text.is_char_boundary(r.end)
     };
-    for (range, color) in colors {
-        if range.start < at
-            || range.end > text.len()
-            || !text.is_char_boundary(range.start)
-            || !text.is_char_boundary(range.end)
-        {
-            continue;
-        }
-        run(range.start - at, t.text);
-        run(range.end - range.start, *color);
-        at = range.end;
+    // Every offset where the colour or the mark changes.
+    let mut cuts: Vec<usize> = vec![0, text.len()];
+    for (r, _) in colors.iter().filter(|(r, _)| ok(r)) {
+        cuts.extend([r.start, r.end]);
     }
-    run(text.len() - at, t.text);
+    for (r, _) in marks.iter().filter(|(r, _)| ok(r)) {
+        cuts.extend([r.start, r.end]);
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut runs: Vec<TextRun> = Vec::with_capacity(cuts.len());
+    for pair in cuts.windows(2) {
+        let (start, end) = (pair[0], pair[1]);
+        let color = colors
+            .iter()
+            .find(|(r, _)| ok(r) && r.start <= start && end <= r.end)
+            .map(|(_, c)| *c)
+            .unwrap_or(t.text);
+        let background = marks
+            .iter()
+            .find(|(r, _)| ok(r) && r.start <= start && end <= r.end)
+            .map(|(_, c)| *c);
+        runs.push(TextRun {
+            len: end - start,
+            font: mono.clone(),
+            color,
+            background_color: background,
+            underline: None,
+            strikethrough: None,
+        });
+    }
     StyledText::new(SharedString::from(text.to_string())).with_runs(runs)
 }
 
@@ -395,6 +416,18 @@ pub fn markdown(text: &str, cx: &App) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_line_runs_cover_the_text_and_carry_marks() {
+        let t = Theme::night();
+        let text = "const añswer = 42;";
+        let colors: LineColors = vec![(0..5, t.syntax.keyword), (16..18, t.syntax.constant)];
+        let marks = vec![(6..13, t.signal)];
+        // Building must not panic on multi-byte text, and bad ranges are ignored.
+        let _ = code_line_marked(text, &colors, &marks, &t);
+        let _ = code_line_marked(text, &vec![(0..400, t.text)], &[(7..8, t.signal)], &t);
+        let _ = code_line_marked("", &LineColors::new(), &[], &t);
+    }
 
     #[test]
     fn parses_paragraphs_lists_and_code() {

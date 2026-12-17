@@ -9,25 +9,26 @@
 use crate::ask::{self, AgentCli};
 use crate::git::{self, Hunk};
 use crate::input::{InputEvent, TextInput};
-use crate::markdown::{code_line, markdown};
+use crate::markdown::{code_line, code_line_marked, markdown};
 use crate::review::{byline, color_slot, when, AskSeed, RepoReview, StepRef};
 use crate::syntax::{self, LineColors};
 use crate::theme::{blend, readable, theme, Theme, MONO_FONT, NON_TEXT_MIN, TEXT_MIN};
 use crate::ui::{
-    avatar, button, chip, h_flex, icon, keep_last_word, label, readout, small, tooltip, v_flex,
-    ButtonStyle, Icon,
+    avatar, button, chip, h_flex, icon, icon_button, keep_last_word, label, readout, small,
+    tooltip, v_flex, ButtonStyle, Icon,
 };
 use gpui::prelude::*;
 use gpui::{
-    actions, div, list, px, AnyElement, App, ClipboardItem, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, ListAlignment, ListOffset, ListState, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Subscription, Task, Window,
+    actions, anchored, deferred, div, list, px, AnyElement, App, ClipboardItem, Context, Entity,
+    EventEmitter, FocusHandle, Focusable, FontWeight, ListAlignment, ListOffset, ListState,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Subscription, Task, Window,
 };
 use reviewal_core::{
     blame::Attribution, resolve_anchor, schema::Severity, state::Status, Actor, ActorKind,
     PreparedText,
 };
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::time::{Duration, SystemTime};
 
 const LINE_HEIGHT: f32 = 24.;
@@ -37,7 +38,22 @@ const CHAR_WIDTH: f32 = 9.;
 const CARD_MAX_WIDTH: f32 = 720.;
 const LONG_REPLY_LINES: usize = 12;
 
-actions!(file_view, [MoveUp, MoveDown, SelectUp, SelectDown, Copy]);
+actions!(
+    file_view,
+    [
+        MoveUp,
+        MoveDown,
+        SelectUp,
+        SelectDown,
+        Copy,
+        /// Find in this file.
+        Find,
+        CopyPath,
+        /// Copy a link to the selected lines on the repository's host.
+        CopyPermalink,
+        RevealInFileManager,
+    ]
+);
 
 pub enum FileViewEvent {
     GoToStep(StepRef),
@@ -127,6 +143,51 @@ struct Marker {
     slot: usize,
 }
 
+/// Find in file: the query and where it matches, as (line, byte range in the displayed line).
+struct FindBar {
+    input: Entity<TextInput>,
+    matches: Vec<(u32, Range<usize>)>,
+    active: usize,
+    _subscription: Subscription,
+}
+
+/// Case-insensitive matches of `query` in `lines` (ASCII case folding keeps byte offsets stable).
+fn find_matches(lines: &[String], query: &str) -> Vec<(u32, Range<usize>)> {
+    let mut out = Vec::new();
+    if query.is_empty() {
+        return out;
+    }
+    let needle = query.to_ascii_lowercase();
+    for (ix, line) in lines.iter().enumerate() {
+        let hay = line.to_ascii_lowercase();
+        let mut from = 0usize;
+        while let Some(pos) = hay[from..].find(&needle) {
+            let start = from + pos;
+            out.push((ix as u32 + 1, start..start + needle.len()));
+            from = start + needle.len();
+        }
+    }
+    out
+}
+
+/// A web link to `path` at `sha` for the usual hosts, from a git remote URL.
+fn permalink(remote: &str, sha: &str, path: &str, start: u32, end: u32) -> Option<String> {
+    let remote = remote.trim().trim_end_matches(".git");
+    let (host, repo) = if let Some(rest) = remote.strip_prefix("git@") {
+        rest.split_once(':')?
+    } else {
+        let rest = remote.split_once("://")?.1;
+        let rest = rest.rsplit_once('@').map(|(_, r)| r).unwrap_or(rest);
+        rest.split_once('/')?
+    };
+    let lines = if start == end {
+        format!("L{start}")
+    } else {
+        format!("L{start}-L{end}")
+    };
+    Some(format!("https://{host}/{repo}/blob/{sha}/{path}#{lines}"))
+}
+
 pub struct FileView {
     review: Entity<RepoReview>,
     pub path: String,
@@ -151,6 +212,11 @@ pub struct FileView {
     blame_generation: Option<u64>,
     blame_task: Option<Task<()>>,
     pending_reveal: Option<u32>,
+    find: Option<FindBar>,
+    /// Where the right-click menu is open, in window coordinates.
+    menu: Option<Point<Pixels>>,
+    /// A scrollbar drag in progress: (pointer y at the start, scroll offset at the start).
+    scroll_drag: Option<(Pixels, Pixels)>,
     _subscription: Subscription,
     _watch: Task<()>,
 }
@@ -290,9 +356,17 @@ impl FileView {
             blame_generation: None,
             blame_task: None,
             pending_reveal: None,
+            find: None,
+            menu: None,
+            scroll_drag: None,
             _subscription: subscription,
             _watch: watch,
         };
+        // The scrollbar thumb follows the list.
+        let weak = cx.entity().downgrade();
+        this.list.set_scroll_handler(move |_, _, cx| {
+            weak.update(cx, |_, cx| cx.notify()).ok();
+        });
         this.ensure_loaded(cx);
         this
     }
@@ -658,6 +732,7 @@ impl FileView {
             |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Submit => this.submit_composer(window, cx),
                 InputEvent::Cancel => this.close_composer(window, cx),
+                InputEvent::SubmitBack | InputEvent::Changed => {}
             },
         );
         window.focus(&input.focus_handle(cx));
@@ -849,6 +924,368 @@ impl FileView {
         }
     }
 
+    // ------------------------------------------------------------------ find
+
+    pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(find) = &self.find {
+            window.focus(&find.input.focus_handle(cx));
+            return;
+        }
+        let input = cx.new(|cx| TextInput::new("Find in file", cx).single_line());
+        let subscription = cx.subscribe_in(
+            &input,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Changed => this.update_find(cx),
+                InputEvent::Submit => this.step_find(1, cx),
+                InputEvent::SubmitBack => this.step_find(-1, cx),
+                InputEvent::Cancel => this.close_find(window, cx),
+            },
+        );
+        window.focus(&input.focus_handle(cx));
+        self.find = Some(FindBar {
+            input,
+            matches: Vec::new(),
+            active: 0,
+            _subscription: subscription,
+        });
+        cx.notify();
+    }
+
+    fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find = None;
+        window.focus(&self.focus);
+        cx.notify();
+    }
+
+    fn update_find(&mut self, cx: &mut Context<Self>) {
+        let (Some(find), Some(doc)) = (self.find.as_mut(), self.doc.as_ref()) else {
+            return;
+        };
+        let query = find.input.read(cx).text().to_string();
+        find.matches = find_matches(&doc.lines, &query);
+        // Start at the first match at or after the cursor line.
+        let from = self.selection.map(|(_, head)| head).unwrap_or(1);
+        find.active = find
+            .matches
+            .iter()
+            .position(|(line, _)| *line >= from)
+            .unwrap_or(0);
+        self.show_active_match(cx);
+    }
+
+    fn step_find(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let Some(find) = self.find.as_mut() else {
+            return;
+        };
+        if find.matches.is_empty() {
+            return;
+        }
+        find.active =
+            (find.active as isize + delta).rem_euclid(find.matches.len() as isize) as usize;
+        self.show_active_match(cx);
+    }
+
+    fn show_active_match(&mut self, cx: &mut Context<Self>) {
+        let line = self
+            .find
+            .as_ref()
+            .and_then(|f| f.matches.get(f.active))
+            .map(|(line, _)| *line);
+        if let Some(line) = line {
+            self.selection = Some((line, line));
+            if let Some(ix) = self.rows.iter().position(|r| *r == Row::Line(line)) {
+                self.list.scroll_to_reveal_item(ix);
+            }
+        }
+        cx.notify();
+    }
+
+    fn render_find_bar(&self, t: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let find = self.find.as_ref()?;
+        let count = match (find.matches.len(), find.input.read(cx).text().is_empty()) {
+            (_, true) => String::new(),
+            (0, false) => "No matches".to_string(),
+            (n, false) => format!("{} / {n}", find.active + 1),
+        };
+        Some(
+            h_flex()
+                .h(px(36.))
+                .w_full()
+                .flex_none()
+                .px(px(12.))
+                .gap(px(8.))
+                .bg(t.editor)
+                .border_b_1()
+                .border_color(t.border_variant)
+                .child(icon(Icon::Search, 14., t.muted))
+                .child(
+                    div()
+                        .w(px(320.))
+                        .px(px(8.))
+                        .py(px(2.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(readable(t.border, t.editor, NON_TEXT_MIN))
+                        .child(find.input.clone()),
+                )
+                .child(readout(count, cx))
+                .child(div().flex_1())
+                .child(
+                    icon_button(
+                        "find-prev",
+                        Icon::ChevronUp,
+                        "Previous match (Shift-Enter)",
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.step_find(-1, cx))),
+                )
+                .child(
+                    icon_button("find-next", Icon::ChevronDown, "Next match (Enter)", cx)
+                        .on_click(cx.listener(|this, _, _, cx| this.step_find(1, cx))),
+                )
+                .child(
+                    icon_button("find-close", Icon::X, "Close (Esc)", cx)
+                        .on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
+                ),
+        )
+    }
+
+    // ------------------------------------------------------------------ right-click menu
+
+    fn copy_path(&mut self, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(self.path.clone()));
+    }
+
+    fn copy_permalink(&mut self, cx: &mut Context<Self>) {
+        let Some((start, end)) = self.selected_lines() else {
+            return;
+        };
+        let root = self.review.read(cx).root.clone();
+        let link = git::git(&root, &["remote", "get-url", "origin"])
+            .zip(git::git(&root, &["rev-parse", "HEAD"]))
+            .and_then(|(remote, sha)| permalink(&remote, &sha, &self.path, start, end));
+        match link {
+            Some(link) => cx.write_to_clipboard(ClipboardItem::new_string(link)),
+            None => log::warn!("no origin remote to build a permalink from"),
+        }
+    }
+
+    fn reveal(&mut self, cx: &mut Context<Self>) {
+        let path = self.review.read(cx).root.join(&self.path);
+        cx.reveal_path(&path);
+    }
+
+    /// What a reviewer does with code: ask, copy, find it elsewhere. No editing commands.
+    fn render_menu(
+        &self,
+        position: Point<Pixels>,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let multi = self.selected_lines().is_some_and(|(a, b)| a != b);
+        let agent = ask::preferred(&self.review.read(cx).state);
+        let hover = t.hover;
+        let item = |id: &'static str, text: String, key: Option<&'static str>| {
+            h_flex()
+                .id(id)
+                .h(px(26.))
+                .px(px(8.))
+                .gap(px(16.))
+                .rounded(px(4.))
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover))
+                .child(small(text).text_size(px(13.)))
+                .child(div().flex_1())
+                .children(key.map(|k| readout(k, cx)))
+        };
+        let separator = || div().h(px(1.)).my(px(4.)).bg(t.border_variant);
+        let close = |this: &mut Self, cx: &mut Context<Self>| {
+            this.menu = None;
+            cx.notify();
+        };
+        let mut menu = v_flex()
+            .id("line-menu")
+            .occlude()
+            .min_w(px(240.))
+            .p(px(4.))
+            .rounded(px(8.))
+            .bg(t.elevated)
+            .border_1()
+            .border_color(t.border)
+            .shadow_lg()
+            .text_color(t.text)
+            .font_family(crate::theme::UI_FONT)
+            .on_mouse_down_out(cx.listener(move |this, _, _, cx| close(this, cx)));
+        if let Some(agent) = agent {
+            let what = if multi { "Selection" } else { "This Line" };
+            menu = menu
+                .child(
+                    item(
+                        "menu-ask",
+                        format!("Ask {} About {what}", agent.kind.label()),
+                        Some("⌥A"),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        close(this, cx);
+                        this.ask_about_selection(window, cx);
+                    })),
+                )
+                .child(separator());
+        }
+        let menu = menu
+            .child(
+                item(
+                    "menu-copy",
+                    "Copy".into(),
+                    Some(if cfg!(target_os = "macos") {
+                        "⌘C"
+                    } else {
+                        "Ctrl-C"
+                    }),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    close(this, cx);
+                    this.copy(cx);
+                })),
+            )
+            .child(
+                item("menu-copy-path", "Copy Path".into(), None).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        close(this, cx);
+                        this.copy_path(cx);
+                    },
+                )),
+            )
+            .child(
+                item("menu-permalink", "Copy Permalink to Line".into(), None).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        close(this, cx);
+                        this.copy_permalink(cx);
+                    }),
+                ),
+            )
+            .child(separator())
+            .child(
+                item(
+                    "menu-find",
+                    "Find in File".into(),
+                    Some(if cfg!(target_os = "macos") {
+                        "⌘F"
+                    } else {
+                        "Ctrl-F"
+                    }),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    close(this, cx);
+                    this.open_find(window, cx);
+                })),
+            )
+            .child(
+                item(
+                    "menu-reveal",
+                    if cfg!(target_os = "macos") {
+                        "Reveal in Finder".into()
+                    } else {
+                        "Reveal in File Manager".into()
+                    },
+                    None,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    close(this, cx);
+                    this.reveal(cx);
+                })),
+            );
+        deferred(
+            anchored()
+                .position(position)
+                .snap_to_window_with_margin(px(8.))
+                .child(menu),
+        )
+        .with_priority(1)
+    }
+
+    // ------------------------------------------------------------------ scrollbar
+
+    /// (thumb top, thumb height, viewport height, scrollable distance), once the list has been laid out.
+    fn scrollbar_metrics(&self) -> Option<(Pixels, Pixels, Pixels, Pixels)> {
+        let viewport = self.list.viewport_bounds().size.height;
+        let max = self.list.max_offset_for_scrollbar().height;
+        if viewport <= px(0.) || max <= px(0.) {
+            return None;
+        }
+        let offset = self.list.scroll_px_offset_for_scrollbar().y.abs().min(max);
+        let thumb = (viewport * (viewport / (viewport + max))).max(px(28.));
+        let top = (viewport - thumb) * (offset / max);
+        Some((top, thumb, viewport, max))
+    }
+
+    fn render_scrollbar(&self, t: &Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (top, thumb, _, _) = self.scrollbar_metrics()?;
+        let dragging = self.scroll_drag.is_some();
+        let color = t.muted.opacity(if dragging { 0.4 } else { 0.25 });
+        let hover = t.muted.opacity(0.4);
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .bottom_0()
+                .w(px(12.))
+                .child(
+                    div()
+                        .id("scroll-thumb")
+                        .absolute()
+                        .top(top)
+                        .right(px(2.))
+                        .w(px(6.))
+                        .h(thumb)
+                        .rounded(px(3.))
+                        .bg(color)
+                        .hover(move |d| d.bg(hover))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                                let offset = this.list.scroll_px_offset_for_scrollbar().y.abs();
+                                this.scroll_drag = Some((event.position.y, offset));
+                                this.list.scrollbar_drag_started();
+                                cx.stop_propagation();
+                                cx.notify();
+                            }),
+                        ),
+                ),
+        )
+    }
+
+    fn scrollbar_dragged(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some((start_y, start_offset)) = self.scroll_drag else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.end_scrollbar_drag(cx);
+            return;
+        }
+        let Some((_, thumb, viewport, max)) = self.scrollbar_metrics() else {
+            return;
+        };
+        let track = viewport - thumb;
+        if track <= px(0.) {
+            return;
+        }
+        let offset =
+            (start_offset + max * ((event.position.y - start_y) / track)).clamp(px(0.), max);
+        self.list
+            .set_offset_from_scrollbar(gpui::point(px(0.), -offset));
+        cx.notify();
+    }
+
+    fn end_scrollbar_drag(&mut self, cx: &mut Context<Self>) {
+        if self.scroll_drag.take().is_some() {
+            self.list.scrollbar_drag_ended();
+            cx.notify();
+        }
+    }
+
     // ------------------------------------------------------------------ rendering
 
     fn render_row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -935,6 +1372,24 @@ impl FileView {
             .flatten()
             .map(|slot| t.player(slot));
         // Who wrote the cursor line, as a quiet hint after the code.
+        // Search matches on this line; the active one is stronger.
+        let marks: Vec<(Range<usize>, gpui::Hsla)> = self
+            .find
+            .as_ref()
+            .map(|f| {
+                f.matches
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (line, _))| *line == n)
+                    .map(|(i, (_, range))| {
+                        (
+                            range.clone(),
+                            t.signal.opacity(if i == f.active { 0.42 } else { 0.22 }),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let blame = is_cursor
             .then(|| self.blame.get(ix).cloned().flatten())
             .flatten()
@@ -956,7 +1411,7 @@ impl FileView {
                     .pl(px(10.))
                     .flex_none()
                     .whitespace_nowrap()
-                    .child(code_line(text, colors, t)),
+                    .child(code_line_marked(text, colors, &marks, t)),
             )
             .when_some(blame, |d, who| {
                 d.child(
@@ -980,6 +1435,18 @@ impl FileView {
             )
             .on_mouse_move(
                 cx.listener(move |this, event, _, cx| this.line_mouse_move(n, event, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus);
+                    // Right-clicking outside the selection moves the cursor there first.
+                    if !this.selected_lines().is_some_and(|(a, b)| a <= n && n <= b) {
+                        this.selection = Some((n, n));
+                    }
+                    this.menu = Some(event.position);
+                    cx.notify();
+                }),
             )
             .into_any_element()
     }
@@ -1517,7 +1984,18 @@ impl Render for FileView {
             .on_action(cx.listener(|this, _: &MoveDown, _, cx| this.move_cursor(1, false, cx)))
             .on_action(cx.listener(|this, _: &SelectUp, _, cx| this.move_cursor(-1, true, cx)))
             .on_action(cx.listener(|this, _: &SelectDown, _, cx| this.move_cursor(1, true, cx)))
-            .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)));
+            .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
+            .on_action(cx.listener(|this, _: &Find, window, cx| this.open_find(window, cx)))
+            .on_action(cx.listener(|this, _: &CopyPath, _, cx| this.copy_path(cx)))
+            .on_action(cx.listener(|this, _: &CopyPermalink, _, cx| this.copy_permalink(cx)))
+            .on_action(cx.listener(|this, _: &RevealInFileManager, _, cx| this.reveal(cx)))
+            .on_mouse_move(cx.listener(|this, event, _, cx| this.scrollbar_dragged(event, cx)))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.end_scrollbar_drag(cx)),
+            )
+            .children(self.render_find_bar(&t, cx))
+            .children(self.menu.map(|position| self.render_menu(position, &t, cx)));
         match &self.doc {
             None => shell.child(div().p(px(16.)).child(readout("Loading…", cx))),
             Some(doc) if !doc.exists && doc.hunks.is_empty() => shell.child(
@@ -1528,11 +2006,20 @@ impl Render for FileView {
                     .child(small(self.path.clone()).text_color(t.muted)),
             ),
             Some(_) => shell.child(
-                list(
-                    self.list.clone(),
-                    cx.processor(|this: &mut Self, ix, window, cx| this.render_row(ix, window, cx)),
-                )
-                .size_full(),
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        list(
+                            self.list.clone(),
+                            cx.processor(|this: &mut Self, ix, window, cx| {
+                                this.render_row(ix, window, cx)
+                            }),
+                        )
+                        .size_full(),
+                    )
+                    .children(self.render_scrollbar(&t, cx)),
             ),
         }
     }
@@ -1554,6 +2041,34 @@ mod tests {
         assert_eq!(expand_tabs("\tx"), "    x");
         assert_eq!(expand_tabs("ab\tx"), "ab  x");
         assert_eq!(expand_tabs("no tabs"), "no tabs");
+    }
+
+    #[test]
+    fn finds_matches_case_insensitively() {
+        let lines: Vec<String> = ["const Mac = mac;", "none", "MAC"]
+            .map(String::from)
+            .to_vec();
+        let found = find_matches(&lines, "mac");
+        assert_eq!(found, vec![(1, 6..9), (1, 12..15), (3, 0..3)]);
+        assert!(find_matches(&lines, "").is_empty());
+    }
+
+    #[test]
+    fn permalinks_cover_ssh_and_https_remotes() {
+        let want = Some("https://github.com/acme/app/blob/abc/src/a.ts#L3-L5".to_string());
+        assert_eq!(
+            permalink("git@github.com:acme/app.git", "abc", "src/a.ts", 3, 5),
+            want
+        );
+        assert_eq!(
+            permalink("https://github.com/acme/app.git\n", "abc", "src/a.ts", 3, 5),
+            want
+        );
+        assert_eq!(
+            permalink("https://user@github.com/acme/app", "abc", "a.ts", 7, 7),
+            Some("https://github.com/acme/app/blob/abc/a.ts#L7".to_string())
+        );
+        assert_eq!(permalink("/local/path", "abc", "a.ts", 1, 1), None);
     }
 
     #[test]
