@@ -713,7 +713,7 @@ impl ReviewPanel {
 /// What the changes are measured against, for the line under "Files".
 fn compared_with(base: Option<&ReviewBase>) -> String {
     match base {
-        Some(b) if b.label.starts_with("walkthrough base") => {
+        Some(b) if b.is_walkthrough_start() => {
             format!(
                 "Compared with the walkthrough's start · {}",
                 short_sha(&b.sha)

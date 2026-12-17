@@ -37,9 +37,7 @@ impl Workspace {
         let title = review.walkthrough().map_or(repo, |w| w.title.clone());
         let head = review.head_label.clone().unwrap_or_else(|| "HEAD".into());
         let base = match &review.base {
-            Some(b) if b.label.starts_with("walkthrough base") => {
-                git::short_sha(&b.sha).to_string()
-            }
+            Some(b) if b.is_walkthrough_start() => git::short_sha(&b.sha).to_string(),
             Some(b) => b.label.clone(),
             None => "last commit".into(),
         };
@@ -63,59 +61,66 @@ impl Workspace {
             .child(readout(format!("{head} → {base}"), cx))
             .child(div().flex_1());
 
-        if let Some(w) = review.walkthrough() {
-            let total = w.steps.len();
-            let current = review.current_index();
-            let progress = current.map_or(0., |c| (c + 1) as f32 / total.max(1) as f32);
-            let last = current.is_some_and(|c| c + 1 >= total);
-            bar = bar
-                .child(
-                    div()
-                        .w(px(72.))
-                        .h(px(2.))
-                        .flex_none()
-                        .bg(t.border)
-                        .child(div().h(px(2.)).bg(t.signal).w(relative(progress))),
-                )
-                .child(readout(
-                    match current {
-                        Some(c) => format!("{} / {total}", c + 1),
-                        None => format!("– / {total}"),
-                    },
-                    cx,
-                ))
-                .child(
-                    icon_button("bar-prev", Icon::ArrowLeft, "Previous step (⌥[)", cx)
-                        .on_click(cx.listener(|this, _, window, cx| this.step_by(-1, window, cx))),
-                );
-            bar = if last {
-                bar.child(readout("Last step", cx))
+        bar.children(self.render_step_controls(review, cx))
+    }
+
+    /// The right of the title bar while a walkthrough is open: how far along the review is,
+    /// and the buttons that step through it.
+    fn render_step_controls(&self, review: &RepoReview, cx: &Context<Self>) -> Vec<AnyElement> {
+        let Some(w) = review.walkthrough() else {
+            return Vec::new();
+        };
+        let t = theme(cx);
+        let total = w.steps.len();
+        let current = review.current_index();
+        let progress = current.map_or(0., |c| (c + 1) as f32 / total.max(1) as f32);
+        let last = current.is_some_and(|c| c + 1 >= total);
+        let meter = div()
+            .w(px(72.))
+            .h(px(2.))
+            .flex_none()
+            .bg(t.border)
+            .child(div().h(px(2.)).bg(t.signal).w(relative(progress)));
+        let count = readout(
+            match current {
+                Some(c) => format!("{} / {total}", c + 1),
+                None => format!("– / {total}"),
+            },
+            cx,
+        );
+        let previous = icon_button("bar-prev", Icon::ArrowLeft, "Previous step (⌥[)", cx)
+            .on_click(cx.listener(|this, _, window, cx| this.step_by(-1, window, cx)));
+        let next = if last {
+            readout("Last step", cx).into_any_element()
+        } else {
+            // The one filled control on screen is the action that moves the review forward.
+            // While a question is being written, its Ask is the primary and Next steps back.
+            let style = if review.composing() {
+                ButtonStyle::Outlined
             } else {
-                // The one filled control on screen is the action that moves the review forward.
-                // While a question is being written, its Ask is the primary and Next steps back.
-                let style = if review.composing() {
-                    ButtonStyle::Outlined
-                } else {
-                    ButtonStyle::Filled(t.signal)
-                };
-                bar.child(
-                    button(
-                        "bar-next",
-                        if current.is_none() {
-                            "Start review"
-                        } else {
-                            "Next step"
-                        },
-                    )
-                    .style(style)
-                    .key("⌥]")
-                    .tooltip("Next step (⌥])")
-                    .build(cx)
-                    .on_click(cx.listener(|this, _, window, cx| this.step_by(1, window, cx))),
-                )
+                ButtonStyle::Filled(t.signal)
             };
-        }
-        bar
+            button(
+                "bar-next",
+                if current.is_none() {
+                    "Start review"
+                } else {
+                    "Next step"
+                },
+            )
+            .style(style)
+            .key("⌥]")
+            .tooltip("Next step (⌥])")
+            .build(cx)
+            .on_click(cx.listener(|this, _, window, cx| this.step_by(1, window, cx)))
+            .into_any_element()
+        };
+        vec![
+            meter.into_any_element(),
+            count.into_any_element(),
+            previous.into_any_element(),
+            next,
+        ]
     }
 
     /// The path of the open file, as a quiet line under the tabs.

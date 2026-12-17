@@ -10,10 +10,20 @@ use std::sync::Arc;
 /// The revision the review compares against.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReviewBase {
-    /// e.g. "origin/main" or "walkthrough base"
+    /// e.g. "origin/main" or "walkthrough base 1a2b3c4"
     pub label: String,
     /// Full commit sha (a merge base with HEAD).
     pub sha: String,
+}
+
+/// How the label of a base taken from the walkthrough's first revision starts.
+const WALKTHROUGH_BASE: &str = "walkthrough base";
+
+impl ReviewBase {
+    /// Whether this is where the walkthrough started, rather than a branch the reviewer knows.
+    pub fn is_walkthrough_start(&self) -> bool {
+        self.label.starts_with(WALKTHROUGH_BASE)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -190,7 +200,7 @@ pub fn compute_base(root: &Path, walkthrough_from: Option<&str>) -> Option<Revie
             let head = git(root, &["rev-parse", "HEAD"])?;
             if sha != head {
                 return Some(ReviewBase {
-                    label: format!("walkthrough base {}", short_sha(&sha)),
+                    label: format!("{WALKTHROUGH_BASE} {}", short_sha(&sha)),
                     sha,
                 });
             }
