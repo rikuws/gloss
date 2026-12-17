@@ -16,7 +16,8 @@ gaps from the list below and re-measures.
 
 ## Score
 
-Scope set (2026-12-17): three essentials added, so **26 of 48 items match, 11 are partial, 11 are missing.**
+Round 4 (2026-12-17): **28 of 48 items match, 11 are partial, 9 are missing.**
+Scope set (2026-12-17): three essentials added, so 26 of 48 match, 11 partial, 11 missing.
 Round 3 (2026-12-17): 26 of 45 match, 11 partial, 8 missing.
 Round 2 (2026-12-17): 24 match, 11 partial, 10 missing.
 Round 1 (2026-12-17): 24 match, 8 partial, 13 missing.
@@ -98,8 +99,8 @@ Status: ✓ match · ◐ partial · ✗ missing.
 
 | # | Reviewal | Status | Notes |
 | --- | --- | --- | --- |
-| 46 | Command palette | ✗ | |
-| 47 | File finder (⌘P) | ✗ | |
+| 46 | Command palette | ✓ | ⌘⇧P. Our own picker with fuzzy matching; lists every command the app has, with its key. |
+| 47 | File finder (⌘P) | ✓ | Same picker over the repository's files (tracked and untracked, ignores respected). |
 | 48 | Settings file (theme, fonts, preferred agent) | ✗ | Only `REVIEWAL_THEME` and `REVIEWAL_AGENT` today. |
 
 ### Shipping

@@ -9,6 +9,7 @@ use crate::file_view::{FileView, FileViewEvent};
 use crate::git;
 use crate::launch::Request;
 use crate::panel::{PanelEvent, ReviewPanel};
+use crate::picker::{Picker, PickerEvent, PickerItem};
 use crate::review::{RepoReview, StepRef};
 use crate::theme::{readable, theme, Theme, TEXT_MIN, UI_FONT};
 use crate::ui::{
@@ -16,8 +17,8 @@ use crate::ui::{
 };
 use gpui::prelude::*;
 use gpui::{
-    actions, div, px, relative, App, Context, Entity, FocusHandle, Focusable, FontWeight,
-    PathPromptOptions, Subscription, Window, WindowControlArea,
+    actions, deferred, div, px, relative, Action, App, Context, Entity, FocusHandle, Focusable,
+    FontWeight, PathPromptOptions, Subscription, Window, WindowControlArea,
 };
 use reviewal_core::{resolve_anchor, schema::Severity, PreparedText};
 use std::path::Path;
@@ -41,6 +42,10 @@ actions!(
         CloseTab,
         NextTab,
         PreviousTab,
+        /// Go to a file by name.
+        FileFinder,
+        /// Run a command by name.
+        CommandPalette,
     ]
 );
 
@@ -48,6 +53,73 @@ const PANEL_WIDTH: f32 = 300.;
 const TITLE_BAR_HEIGHT: f32 = 34.;
 const TAB_BAR_HEIGHT: f32 = 32.;
 const STATUS_BAR_HEIGHT: f32 = 28.;
+
+/// What the open picker chooses between.
+enum ModalKind {
+    Files(Vec<String>),
+    Commands(Vec<Box<dyn Action>>),
+}
+
+struct Modal {
+    picker: Entity<Picker>,
+    kind: ModalKind,
+    /// Where focus goes back to, so a command acts on what the reviewer was looking at.
+    previous_focus: Option<FocusHandle>,
+    _subscription: Subscription,
+}
+
+/// The commands the palette offers, with the key that already runs each one.
+fn commands() -> Vec<(&'static str, &'static str, Box<dyn Action>)> {
+    use crate::file_view as fv;
+    let cmd = if cfg!(target_os = "macos") {
+        "⌘"
+    } else {
+        "Ctrl-"
+    };
+    let key = |k: &str| -> &'static str { Box::leak(format!("{cmd}{k}").into_boxed_str()) };
+    vec![
+        ("review: next step", "⌥]", Box::new(NextStep)),
+        ("review: previous step", "⌥[", Box::new(PreviousStep)),
+        (
+            "review: ask agent about selection",
+            "⌥A",
+            Box::new(AskAgent),
+        ),
+        (
+            "review: resolve note at cursor",
+            "⌥R",
+            Box::new(ResolveNoteAtCursor),
+        ),
+        (
+            "review panel: toggle",
+            key("B"),
+            Box::new(ToggleReviewPanel),
+        ),
+        ("file finder: toggle", key("P"), Box::new(FileFinder)),
+        ("editor: find in file", key("F"), Box::new(fv::Find)),
+        ("editor: copy", key("C"), Box::new(fv::Copy)),
+        ("editor: copy path", "", Box::new(fv::CopyPath)),
+        (
+            "editor: copy permalink to line",
+            "",
+            Box::new(fv::CopyPermalink),
+        ),
+        (
+            "editor: reveal in file manager",
+            "",
+            Box::new(fv::RevealInFileManager),
+        ),
+        ("workspace: open folder", key("O"), Box::new(Open)),
+        ("pane: close tab", key("W"), Box::new(CloseTab)),
+        ("pane: next tab", "Ctrl-Tab", Box::new(NextTab)),
+        (
+            "pane: previous tab",
+            "Ctrl-Shift-Tab",
+            Box::new(PreviousTab),
+        ),
+        ("reviewal: quit", key("Q"), Box::new(crate::Quit)),
+    ]
+}
 
 struct Tab {
     path: String,
@@ -63,6 +135,7 @@ pub struct Workspace {
     tabs: Vec<Tab>,
     active: Option<usize>,
     panel_open: bool,
+    modal: Option<Modal>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -85,6 +158,7 @@ impl Workspace {
             tabs: Vec::new(),
             active: None,
             panel_open: true,
+            modal: None,
             focus: cx.focus_handle(),
             _subscriptions: vec![appearance],
         };
@@ -196,6 +270,89 @@ impl Workspace {
             }
         }
         cx.notify();
+    }
+
+    fn open_modal(&mut self, kind: ModalKind, window: &mut Window, cx: &mut Context<Self>) {
+        let (placeholder, items) = match &kind {
+            ModalKind::Files(files) => (
+                "Go to file",
+                files
+                    .iter()
+                    .map(|path| {
+                        let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+                        PickerItem {
+                            label: name.to_string().into(),
+                            detail: dir.to_string().into(),
+                            key: "".into(),
+                        }
+                    })
+                    .collect(),
+            ),
+            ModalKind::Commands(_) => (
+                "Run a command",
+                commands()
+                    .into_iter()
+                    .map(|(label, key, _)| PickerItem {
+                        label: label.into(),
+                        detail: "".into(),
+                        key: key.into(),
+                    })
+                    .collect(),
+            ),
+        };
+        // A picker opened over another one returns to where the first came from.
+        let previous_focus = match self.modal.take() {
+            Some(modal) => modal.previous_focus,
+            None => window.focused(cx),
+        };
+        let picker = cx.new(|cx| Picker::new(placeholder, items, window, cx));
+        let subscription = cx.subscribe_in(
+            &picker,
+            window,
+            |this, _, event: &PickerEvent, window, cx| {
+                let Some(modal) = this.modal.take() else {
+                    return;
+                };
+                window.focus(modal.previous_focus.as_ref().unwrap_or(&this.focus));
+                if let PickerEvent::Confirm(ix) = event {
+                    match modal.kind {
+                        ModalKind::Files(files) => {
+                            if let Some(path) = files.get(*ix) {
+                                this.open_file(path, None, false, window, cx);
+                            }
+                        }
+                        ModalKind::Commands(mut actions) => {
+                            if *ix < actions.len() {
+                                window.dispatch_action(actions.swap_remove(*ix), cx);
+                            }
+                        }
+                    }
+                }
+                cx.notify();
+            },
+        );
+        window.focus(&picker.focus_handle(cx));
+        self.modal = Some(Modal {
+            picker,
+            kind,
+            previous_focus,
+            _subscription: subscription,
+        });
+        cx.notify();
+    }
+
+    fn toggle_file_finder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(review) = &self.review else { return };
+        let files = git::list_files(&review.read(cx).root);
+        self.open_modal(ModalKind::Files(files), window, cx);
+    }
+
+    fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let actions = commands()
+            .into_iter()
+            .map(|(_, _, action)| action)
+            .collect();
+        self.open_modal(ModalKind::Commands(actions), window, cx);
     }
 
     fn prompt_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -736,6 +893,12 @@ impl Render for Workspace {
             )
             .on_action(cx.listener(|this, _: &Open, window, cx| this.prompt_open(window, cx)))
             .on_action(
+                cx.listener(|this, _: &FileFinder, window, cx| this.toggle_file_finder(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
+                this.toggle_command_palette(window, cx)
+            }))
+            .on_action(
                 cx.listener(|this, _: &CloseTab, window, cx| match this.active {
                     Some(ix) => this.close_tab(ix, window, cx),
                     None => window.remove_window(),
@@ -780,5 +943,20 @@ impl Render for Workspace {
                     .child(centre),
             )
             .child(self.render_status_bar(cx))
+            .when_some(self.modal.as_ref(), |d, modal| {
+                d.child(
+                    deferred(
+                        div()
+                            .absolute()
+                            .top(px(TITLE_BAR_HEIGHT + 64.))
+                            .left_0()
+                            .right_0()
+                            .flex()
+                            .justify_center()
+                            .child(modal.picker.clone()),
+                    )
+                    .with_priority(2),
+                )
+            })
     }
 }

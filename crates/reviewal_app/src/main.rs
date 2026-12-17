@@ -14,6 +14,7 @@ mod input;
 mod launch;
 mod markdown;
 mod panel;
+mod picker;
 mod review;
 mod syntax;
 mod theme;
@@ -67,6 +68,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-r", ws::ResolveNoteAtCursor, Some("FileView")),
         KeyBinding::new("secondary-b", ws::ToggleReviewPanel, None),
         KeyBinding::new("secondary-o", ws::Open, None),
+        KeyBinding::new("secondary-p", ws::FileFinder, None),
+        KeyBinding::new("secondary-shift-p", ws::CommandPalette, None),
         KeyBinding::new("secondary-w", ws::CloseTab, None),
         KeyBinding::new("ctrl-tab", ws::NextTab, None),
         KeyBinding::new("ctrl-shift-tab", ws::PreviousTab, None),
@@ -126,6 +129,8 @@ fn menus() -> Vec<Menu> {
         Menu {
             name: "Go".into(),
             items: vec![
+                MenuItem::action("Go to File…", ws::FileFinder),
+                MenuItem::separator(),
                 MenuItem::action("Next Tab", ws::NextTab),
                 MenuItem::action("Previous Tab", ws::PreviousTab),
             ],
@@ -134,6 +139,7 @@ fn menus() -> Vec<Menu> {
             name: "Review".into(),
             items: vec![
                 MenuItem::action("Review Panel", ws::ToggleReviewPanel),
+                MenuItem::action("Command Palette…", ws::CommandPalette),
                 MenuItem::separator(),
                 MenuItem::action("Next Step", ws::NextStep),
                 MenuItem::action("Previous Step", ws::PreviousStep),
