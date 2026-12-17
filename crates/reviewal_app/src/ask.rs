@@ -69,6 +69,33 @@ pub struct AgentCli {
     pub actor: Actor,
 }
 
+/// The file names a command can have: as is, plus the Windows launcher forms.
+fn executable_names(bin: &str) -> impl Iterator<Item = String> {
+    let extensions: &[&str] = if cfg!(windows) {
+        &[".exe", ".cmd", ".bat", ""]
+    } else {
+        &[""]
+    };
+    let bin = bin.to_string();
+    extensions.iter().map(move |ext| format!("{bin}{ext}"))
+}
+
+/// A regular file that may be run (on Unix: with an execute bit).
+fn is_executable(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        meta.is_file()
+    }
+}
+
 /// Agent CLIs found on PATH or in the usual install folders, in preference order.
 fn installed() -> &'static [(AgentKind, PathBuf)] {
     static FOUND: OnceLock<Vec<(AgentKind, PathBuf)>> = OnceLock::new();
@@ -85,8 +112,8 @@ fn installed() -> &'static [(AgentKind, PathBuf)] {
             .into_iter()
             .filter_map(|k| {
                 dirs.iter()
-                    .map(|d| d.join(k.bin()))
-                    .find(|p| p.is_file())
+                    .flat_map(|d| executable_names(k.bin()).map(move |name| d.join(name)))
+                    .find(|p| is_executable(p))
                     .map(|p| (k, p))
             })
             .collect()

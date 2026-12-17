@@ -30,7 +30,8 @@ pub enum PickerEvent {
 /// "fv" finds `file_view.rs` before `favourites`.
 pub fn fuzzy_score(query: &str, text: &str) -> Option<i32> {
     let mut score = 0i32;
-    let mut chars = text.char_indices().peekable();
+    // Positions are counted in characters, so adjacency holds for non-ASCII text too.
+    let mut chars = text.chars().enumerate();
     let mut previous: Option<char> = None;
     let mut last_match: Option<usize> = None;
     for wanted in query.chars().filter(|c| !c.is_whitespace()) {
@@ -68,7 +69,11 @@ pub fn filter(items: &[PickerItem], query: &str) -> Vec<usize> {
         .filter_map(|(ix, item)| {
             // A match in the name beats the same match spread over the folder.
             let label = fuzzy_score(query, &item.label).map(|s| s + 40);
-            let whole = fuzzy_score(query, &format!("{}/{}", item.detail, item.label));
+            let whole = if item.detail.is_empty() {
+                None
+            } else {
+                fuzzy_score(query, &format!("{}/{}", item.detail, item.label))
+            };
             label.max(whole).map(|score| (score, ix))
         })
         .collect();
@@ -263,6 +268,8 @@ mod tests {
         assert!(fuzzy_score("vf", "file_view.rs").is_none());
         assert!(fuzzy_score("FV", "file_view.rs").is_some());
         assert!(fuzzy_score("fv", "file_view.rs") > fuzzy_score("fv", "favourites.rs"));
+        // Adjacent characters count as adjacent after a multi-byte one.
+        assert!(fuzzy_score("ab", "éab") > fuzzy_score("ab", "éaxb"));
     }
 
     #[test]
@@ -280,5 +287,12 @@ mod tests {
         assert_eq!(filter(&items, "cfg"), vec![2]);
         assert_eq!(filter(&items, "src/auth")[0], 0);
         assert!(filter(&items, "zzz").is_empty());
+        // A command has no folder: "/" must not match it.
+        let command = PickerItem {
+            label: "review: next step".into(),
+            detail: "".into(),
+            key: "".into(),
+        };
+        assert!(filter(&[command], "/").is_empty());
     }
 }

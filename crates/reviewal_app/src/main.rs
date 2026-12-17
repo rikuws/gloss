@@ -7,6 +7,7 @@
 //! The app is built on GPUI alone. Nothing here talks to a network: git and the agent CLIs do,
 //! with the user's own logins, exactly as they would in a terminal.
 
+mod agent_run;
 mod ask;
 mod file_view;
 mod git;
@@ -22,13 +23,13 @@ mod tree;
 mod ui;
 mod workspace;
 
+use futures::StreamExt as _;
 use gpui::{
     actions, point, px, size, App, AppContext as _, Application, Bounds, KeyBinding, Menu,
-    MenuItem, TitlebarOptions, WindowBounds, WindowOptions,
+    MenuItem, NoAction, TitlebarOptions, WindowBounds, WindowOptions,
 };
 use launch::Request;
 use std::borrow::Cow;
-use std::time::Duration;
 use theme::Theme;
 use workspace::Workspace;
 
@@ -64,6 +65,9 @@ fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("alt-]", ws::NextStep, None),
         KeyBinding::new("alt-[", ws::PreviousStep, None),
+        // ⌥[ and ⌥] type characters on many keyboard layouts: in a text field they stay typing.
+        KeyBinding::new("alt-]", NoAction, Some("TextInput")),
+        KeyBinding::new("alt-[", NoAction, Some("TextInput")),
         KeyBinding::new("alt-a", ws::AskAgent, Some("FileView")),
         KeyBinding::new("alt-r", ws::ResolveNoteAtCursor, Some("FileView")),
         KeyBinding::new("secondary-b", ws::ToggleReviewPanel, None),
@@ -208,11 +212,20 @@ fn main() {
     // the current folder). If Reviewal is already running, it takes the request and this exits.
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cwd = std::env::current_dir().unwrap_or_default();
-    let request = Request::parse(&args, &cwd);
-    if launch::forward(&request) {
-        return;
+    if let Some(stray) = Request::stray_argument(&args, &cwd) {
+        eprintln!(
+            "{APP_NAME}: no such file or folder: {stray}\n\
+             This is the {APP_NAME} app. Its command-line tool (also called `reviewal`) is the \
+             one in cli/: see cli/README.md."
+        );
+        std::process::exit(2);
     }
-    let incoming = launch::listen();
+    let request = Request::parse(&args, &cwd);
+    let primary = match launch::start(&request) {
+        launch::Instance::Forwarded => return,
+        launch::Instance::Primary(primary) => Some(primary),
+        launch::Instance::Alone => None,
+    };
     Application::new().run(move |cx: &mut App| {
         if let Err(err) = cx.text_system().add_fonts(fonts()) {
             eprintln!("{APP_NAME} could not load its fonts: {err:#}");
@@ -230,14 +243,18 @@ fn main() {
         .detach();
         open_window(request, cx);
         cx.activate(true);
-        if let Some(incoming) = incoming {
-            cx.spawn(async move |cx| loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(150))
-                    .await;
-                while let Ok(request) = incoming.try_recv() {
+        if let Some(primary) = primary {
+            let socket = primary.socket();
+            cx.on_app_quit(move |_| {
+                let _ = std::fs::remove_file(&socket);
+                async {}
+            })
+            .detach();
+            let mut requests = primary.requests;
+            cx.spawn(async move |cx| {
+                while let Some(request) = requests.next().await {
                     if cx.update(|cx| handle_request(request, cx)).is_err() {
-                        return;
+                        break;
                     }
                 }
             })

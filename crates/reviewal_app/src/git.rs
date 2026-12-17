@@ -39,6 +39,14 @@ pub fn git(root: &Path, args: &[&str]) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// The repository that contains `dir`, found by walking up to the nearest `.git` without
+/// running git: cheap enough for the main thread.
+pub fn enclosing_repo(dir: &Path) -> Option<PathBuf> {
+    dir.ancestors()
+        .find(|d| d.join(".git").exists())
+        .map(Path::to_path_buf)
+}
+
 pub fn toplevel(dir: &Path) -> Option<PathBuf> {
     let out = Command::new("git")
         .args(["rev-parse", "--show-toplevel"])
@@ -104,9 +112,10 @@ pub fn diff_names(root: &Path, base: &str) -> Vec<(char, String)> {
 /// `git diff --numstat <base>`: added/removed lines per tracked file against the working tree.
 pub fn numstat(root: &Path, base: &str) -> HashMap<String, (u32, u32)> {
     let mut out = HashMap::new();
-    if let Some(text) = git(root, &["diff", "--numstat", "--no-renames", base]) {
-        for line in text.lines() {
-            let mut it = line.split('\t');
+    // -z: paths arrive as they are, not C-quoted, so they match `status` and `diff_names`.
+    if let Some(text) = git(root, &["diff", "--numstat", "-z", "--no-renames", base]) {
+        for line in text.split('\0').filter(|l| !l.is_empty()) {
+            let mut it = line.splitn(3, '\t');
             if let (Some(a), Some(r), Some(p)) = (it.next(), it.next(), it.next()) {
                 out.insert(
                     p.to_string(),

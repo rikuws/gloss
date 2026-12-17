@@ -2,9 +2,10 @@
 //! It polls the event log (written by agents through the CLI or MCP server) and the git working
 //! tree, so notes an agent adds appear within a second.
 
-use crate::ask::{self, AgentCli, AskContext};
+use crate::agent_run::{run_agent, RunShared};
+use crate::ask::{AgentCli, AskContext};
 use crate::git::{self, ChangedFile, ReviewBase};
-use gpui::{App, AppContext as _, Context, Entity, Task};
+use gpui::{App, AppContext as _, Context, Entity, EntityId, EventEmitter, Task};
 use reviewal_core::{
     schema::Severity,
     state::{Annotation, Status, Walkthrough},
@@ -13,9 +14,7 @@ use reviewal_core::{
 };
 use std::{
     collections::{HashMap, HashSet},
-    io::{Read as _, Write as _},
     path::{Path, PathBuf},
-    process::{Child, Stdio},
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
 };
@@ -41,14 +40,6 @@ pub struct AskSeed {
     pub step: Option<String>,
 }
 
-/// What the agent's process has produced so far; written by its reader thread.
-#[derive(Default)]
-struct RunShared {
-    output: String,
-    child: Option<Child>,
-    done: Option<Result<String, String>>,
-}
-
 /// An agent answering a question in a thread, keyed by the thread (annotation) id.
 pub struct AskRun {
     pub agent: AgentCli,
@@ -70,11 +61,9 @@ impl AskRun {
 
 impl Drop for AskRun {
     fn drop(&mut self) {
-        // Stopping (or closing the window) kills the agent.
+        // Stopping (or closing the window) kills the agent, or keeps it from starting.
         if let Ok(mut shared) = self.shared.lock() {
-            if let Some(child) = shared.child.as_mut() {
-                let _ = child.kill();
-            }
+            shared.cancel();
         }
     }
 }
@@ -84,6 +73,9 @@ pub struct RepoReview {
     pub store: EventStore,
     pub state: Arc<State>,
     pub changed_files: Vec<ChangedFile>,
+    /// Every file in the repository (tracked and untracked, not ignored), sorted. Listed in
+    /// the background whenever git's state changes.
+    pub all_files: Arc<Vec<String>>,
     pub current_step: Option<StepRef>,
     /// None: review uncommitted changes against HEAD (e.g. on the default branch itself).
     pub base: Option<ReviewBase>,
@@ -94,14 +86,22 @@ pub struct RepoReview {
     pub generation: u64,
     /// Notes resolved in this session: shown as a slim "Resolved · Reopen" strip instead of vanishing.
     pub recently_resolved: HashSet<String>,
-    /// A question is being written somewhere (its Ask is then the one filled control).
-    pub composing: bool,
+    /// The views a question is being written in.
+    composers: HashSet<EntityId>,
     /// Questions being answered right now (or that failed and can be retried), by thread id.
     pub asks: HashMap<String, AskRun>,
     version: StoreVersion,
     status_fingerprint: String,
     _poll: Task<()>,
 }
+
+/// What happens between changes of the model itself.
+pub enum ReviewEvent {
+    /// A running answer printed more, or another second passed, for a question in `path`.
+    AskProgress { path: String },
+}
+
+impl EventEmitter<ReviewEvent> for RepoReview {}
 
 impl RepoReview {
     /// The review model for the repository that contains `path`, if it is inside one.
@@ -144,6 +144,7 @@ impl RepoReview {
             store,
             state: Arc::new(State::default()),
             changed_files: Vec::new(),
+            all_files: Arc::default(),
             current_step: None,
             base: None,
             head_label: None,
@@ -151,7 +152,7 @@ impl RepoReview {
             generation: 0,
             recently_resolved: HashSet::new(),
             asks: HashMap::new(),
-            composing: false,
+            composers: HashSet::new(),
             version: (None, u64::MAX),
             status_fingerprint: String::new(),
             _poll: poll_task,
@@ -184,18 +185,21 @@ impl RepoReview {
 
     fn apply_poll(&mut self, p: PollResult) -> bool {
         let mut changed = false;
-        if let Some((version, state)) = p.events {
+        // A write since this poll began (resolve, ask) already reloaded: its events are older.
+        let stale = p.started != self.version;
+        if let Some((version, state)) = p.events.filter(|_| !stale) {
             self.version = version;
             self.state = state;
             changed = true;
         }
         // A new walkthrough can change the base: let the next poll recompute git state.
         let from = self.walkthrough().map(|w| w.range.from.clone());
-        if let Some(g) = p.git.filter(|g| g.walkthrough_from == from) {
+        if let Some(g) = p.git.filter(|g| !stale && g.walkthrough_from == from) {
             self.status_fingerprint = g.fingerprint;
             self.base = g.base;
             self.head_label = g.head_label;
             self.changed_files = g.files;
+            self.all_files = g.all_files;
             changed = true;
         } else if changed {
             self.status_fingerprint.clear();
@@ -274,9 +278,18 @@ impl RepoReview {
         cx.notify();
     }
 
-    pub fn set_composing(&mut self, composing: bool, cx: &mut Context<Self>) {
-        if self.composing != composing {
-            self.composing = composing;
+    /// A question is being written somewhere (its Ask is then the one filled control).
+    pub fn composing(&self) -> bool {
+        !self.composers.is_empty()
+    }
+
+    pub fn set_composing(&mut self, view: EntityId, composing: bool, cx: &mut Context<Self>) {
+        let changed = if composing {
+            self.composers.insert(view)
+        } else {
+            self.composers.remove(&view)
+        };
+        if changed {
             cx.notify();
         }
     }
@@ -407,26 +420,39 @@ impl RepoReview {
             std::thread::spawn(move || {
                 let outcome = run_agent(&root, &agent, &ctx, &shared);
                 if let Ok(mut s) = shared.lock() {
-                    s.child = None;
                     s.done = Some(outcome);
                 }
             });
         }
         let key = thread.clone();
         let poll_shared = shared.clone();
+        let started = Instant::now();
+        let (mut seen, mut last_second) = (0usize, 0u64);
         let task = cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(RUN_POLL).await;
-            let (output, done) = match poll_shared.lock() {
-                Ok(mut s) => (s.output.clone(), s.done.take()),
+            // Take only what is new since the last tick.
+            let (delta, done) = match poll_shared.lock() {
+                Ok(mut s) => (
+                    s.output.get(seen..).unwrap_or("").to_string(),
+                    s.done.take(),
+                ),
                 Err(_) => break,
             };
+            seen += delta.len();
             let finished = done.is_some();
+            let second = started.elapsed().as_secs();
+            let tick = second != last_second;
+            last_second = second;
             let alive = this.update(cx, |this, cx| {
                 let Some(run) = this.asks.get_mut(&key) else {
                     return false;
                 };
                 // Re-render for new output and, once a second, for the elapsed-time readout.
-                run.output = output;
+                if delta.is_empty() && done.is_none() && !tick {
+                    return true;
+                }
+                run.output.push_str(&delta);
+                let path = run.seed.path.clone();
                 match done {
                     None => {}
                     Some(Ok(answer)) if !answer.trim().is_empty() => {
@@ -449,7 +475,11 @@ impl RepoReview {
                         run._task = None;
                     }
                 }
-                cx.notify();
+                if finished {
+                    cx.notify();
+                } else {
+                    cx.emit(ReviewEvent::AskProgress { path });
+                }
                 true
             });
             if finished || !alive.unwrap_or(false) {
@@ -462,103 +492,13 @@ impl RepoReview {
                 agent,
                 question,
                 seed,
-                started: Instant::now(),
+                started,
                 output: String::new(),
                 error: None,
                 shared,
                 _task: Some(task),
             },
         );
-    }
-}
-
-/// Run the agent to completion on this (background) thread, streaming its stdout into `shared`.
-fn run_agent(
-    root: &Path,
-    agent: &AgentCli,
-    ctx: &AskContext,
-    shared: &Arc<Mutex<RunShared>>,
-) -> Result<String, String> {
-    let prompt = ask::build_prompt(root, ctx);
-    let ask::Invocation {
-        mut command,
-        stdin,
-        answer_file,
-    } = ask::invocation(agent, root, &prompt);
-    command
-        .stdin(if stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("Could not start {}: {e}", agent.path.display()))?;
-    if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
-        pipe.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-    }
-    let mut stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-    let err_thread = std::thread::spawn(move || {
-        let mut s = String::new();
-        if let Some(mut e) = stderr {
-            let _ = e.read_to_string(&mut s);
-        }
-        s
-    });
-    shared.lock().map_err(|_| "closed".to_string())?.child = Some(child);
-
-    let streams = answer_file.is_none();
-    let mut out = String::new();
-    if let Some(stdout) = stdout.as_mut() {
-        let mut buf = vec![0u8; 4096];
-        let mut pending: Vec<u8> = Vec::new();
-        loop {
-            let n = stdout.read(&mut buf).unwrap_or(0);
-            if n == 0 {
-                break;
-            }
-            pending.extend_from_slice(&buf[..n]);
-            // Keep incomplete UTF-8 sequences for the next read.
-            let valid = match std::str::from_utf8(&pending) {
-                Ok(_) => pending.len(),
-                Err(e) => e.valid_up_to(),
-            };
-            out.push_str(&String::from_utf8_lossy(&pending[..valid]));
-            pending.drain(..valid);
-            if streams {
-                shared.lock().map_err(|_| "closed".to_string())?.output = out.clone();
-            }
-        }
-    }
-    let status = {
-        let child = shared
-            .lock()
-            .map_err(|_| "closed".to_string())?
-            .child
-            .take();
-        match child {
-            Some(mut child) => child.wait().map_err(|e| e.to_string())?,
-            None => return Err("stopped".into()),
-        }
-    };
-    let stderr = err_thread.join().unwrap_or_default();
-    if !status.success() {
-        return Err(format!(
-            "{} couldn't answer: {}",
-            agent.kind.label(),
-            ask::summarize_error(&stderr, status.code())
-        ));
-    }
-    match answer_file {
-        Some(file) => {
-            let answer = std::fs::read_to_string(&file).map_err(|e| e.to_string());
-            let _ = std::fs::remove_file(&file);
-            answer
-        }
-        None => Ok(out),
     }
 }
 
@@ -576,9 +516,12 @@ struct GitSnapshot {
     base: Option<ReviewBase>,
     head_label: Option<String>,
     files: Vec<ChangedFile>,
+    all_files: Arc<Vec<String>>,
 }
 
 struct PollResult {
+    /// The store version the poll started from: a result older than the model is dropped.
+    started: StoreVersion,
     events: Option<(StoreVersion, Arc<State>)>,
     git: Option<GitSnapshot>,
 }
@@ -632,9 +575,7 @@ fn poll(input: PollInput) -> PollResult {
             if let Some((a, r)) = counts.get(&f.path) {
                 (f.added, f.removed) = (*a, *r);
             } else if f.status == '?' {
-                f.added = std::fs::read_to_string(root.join(&f.path))
-                    .map(|t| t.lines().count() as u32)
-                    .unwrap_or(0);
+                f.added = untracked_line_count(&root.join(&f.path));
             }
         }
         GitSnapshot {
@@ -643,11 +584,28 @@ fn poll(input: PollInput) -> PollResult {
             base,
             head_label: git::head_label(root),
             files,
+            all_files: Arc::new(git::list_files(root)),
         }
     });
     PollResult {
+        started: input.version,
         events,
         git: git_state,
+    }
+}
+
+/// Lines in an untracked file, for the "+N" readout. Large files (logs, binaries) are not read.
+fn untracked_line_count(path: &Path) -> u32 {
+    const LIMIT: u64 = 2 * 1024 * 1024;
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() && meta.len() <= LIMIT => std::fs::read(path)
+            .map(|bytes| {
+                let newlines = bytes.iter().filter(|b| **b == b'\n').count();
+                let unterminated = bytes.last().is_some_and(|b| *b != b'\n');
+                (newlines + usize::from(unterminated)) as u32
+            })
+            .unwrap_or(0),
+        _ => 0,
     }
 }
 

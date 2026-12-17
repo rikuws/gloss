@@ -26,12 +26,17 @@ struct Flags {
 struct Inline {
     text: String,
     spans: Vec<(usize, Flags)>, // (length in bytes, style)
+    /// A table cell began: the divider is drawn when (and only if) the cell has text.
+    cell_break: bool,
 }
 
 impl Inline {
     fn push(&mut self, text: &str, flags: Flags) {
         if text.is_empty() {
             return;
+        }
+        if std::mem::take(&mut self.cell_break) && !self.text.is_empty() {
+            self.push("  │  ", Flags::default());
         }
         self.text.push_str(text);
         match self.spans.last_mut() {
@@ -71,7 +76,9 @@ fn parse(text: &str) -> Vec<Block> {
         Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
     let mut stack: Vec<Frame> = vec![Frame::Root(Vec::new())];
     let mut inline: Option<(Inline, bool)> = None; // (text, is heading)
-    let mut flags = Flags::default();
+                                                   // Emphasis nests (`*a _b_ c*`): a style ends when its outermost span does.
+    let (mut italic, mut bold, mut strike, mut link) = (0u32, 0u32, 0u32, 0u32);
+    let mut in_table_head = false;
     let mut code: Option<(String, String)> = None;
 
     fn push_block(stack: &mut [Frame], block: Block) {
@@ -97,6 +104,13 @@ fn parse(text: &str) -> Vec<Block> {
     }
 
     for event in Parser::new_ext(text, options) {
+        let flags = Flags {
+            bold: bold > 0 || in_table_head,
+            italic: italic > 0,
+            strike: strike > 0,
+            link: link > 0,
+            code: false,
+        };
         match event {
             Event::Start(tag) => match tag {
                 Tag::Paragraph => {
@@ -132,10 +146,25 @@ fn parse(text: &str) -> Vec<Block> {
                     flush(&mut stack, &mut inline);
                     stack.push(Frame::Item(Vec::new()));
                 }
-                Tag::Emphasis => flags.italic = true,
-                Tag::Strong => flags.bold = true,
-                Tag::Strikethrough => flags.strike = true,
-                Tag::Link { .. } => flags.link = true,
+                Tag::Emphasis => italic += 1,
+                Tag::Strong => bold += 1,
+                Tag::Strikethrough => strike += 1,
+                Tag::Link { .. } => link += 1,
+                // A table reads as one line per row, cells apart; the head row is bold.
+                Tag::TableHead => {
+                    flush(&mut stack, &mut inline);
+                    in_table_head = true;
+                    inline = Some((Inline::default(), false));
+                }
+                Tag::TableRow => {
+                    flush(&mut stack, &mut inline);
+                    inline = Some((Inline::default(), false));
+                }
+                Tag::TableCell => {
+                    if let Some((text, _)) = inline.as_mut() {
+                        text.cell_break = true;
+                    }
+                }
                 _ => {}
             },
             Event::End(tag) => match tag {
@@ -171,10 +200,15 @@ fn parse(text: &str) -> Vec<Block> {
                         push_block(&mut stack, Block::List { start, items });
                     }
                 }
-                TagEnd::Emphasis => flags.italic = false,
-                TagEnd::Strong => flags.bold = false,
-                TagEnd::Strikethrough => flags.strike = false,
-                TagEnd::Link => flags.link = false,
+                TagEnd::Emphasis => italic = italic.saturating_sub(1),
+                TagEnd::Strong => bold = bold.saturating_sub(1),
+                TagEnd::Strikethrough => strike = strike.saturating_sub(1),
+                TagEnd::Link => link = link.saturating_sub(1),
+                TagEnd::TableHead => {
+                    flush(&mut stack, &mut inline);
+                    in_table_head = false;
+                }
+                TagEnd::TableRow | TagEnd::Table => flush(&mut stack, &mut inline),
                 _ => {}
             },
             Event::Text(t) => match code.as_mut() {
@@ -456,6 +490,29 @@ mod tests {
                 assert_eq!(text, "const a = 1;");
             }
             _ => panic!("expected a code block"),
+        }
+    }
+
+    #[test]
+    fn nested_emphasis_and_tables_keep_their_shape() {
+        let blocks = parse("*a _b_ c*\n\n| Name | Role |\n| --- | --- |\n| Ada | Lead |\n");
+        let texts: Vec<(&str, Vec<bool>)> = blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Para(i) => Some((
+                    i.text.as_str(),
+                    i.spans.iter().map(|(_, f)| f.italic).collect(),
+                )),
+                _ => None,
+            })
+            .collect();
+        // The inner emphasis ending does not end the outer one.
+        assert_eq!(texts[0], ("a b c", vec![true]));
+        assert_eq!(texts[1].0, "Name  │  Role");
+        assert_eq!(texts[2].0, "Ada  │  Lead");
+        match &blocks[1] {
+            Block::Para(head) => assert!(head.spans.iter().any(|(_, f)| f.bold)),
+            _ => panic!("table head"),
         }
     }
 }

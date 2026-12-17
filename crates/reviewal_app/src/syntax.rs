@@ -76,18 +76,17 @@ fn registry() -> Option<&'static Registry> {
         .get_or_init(|| {
             let mut registry = Registry::builtin().ok()?;
             registry.link_grammars();
-            // The highlighter only reads themes from files.
-            let dir = std::env::temp_dir().join(format!("reviewal-syntax-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).ok()?;
+            // The highlighter only reads themes from files: a private directory, removed when
+            // `dir` drops, whether loading worked or not.
+            let dir = tempfile::tempdir().ok()?;
             for (name, theme) in [(NIGHT, Theme::night()), (DAY, Theme::day())] {
-                let path = dir.join(format!("{name}.json"));
+                let path = dir.path().join(format!("{name}.json"));
                 std::fs::write(&path, theme_json(name, &theme)).ok()?;
                 if let Err(err) = registry.add_theme_from_path(&path) {
                     log::warn!("syntax theme {name} failed to load: {err}");
                     return None;
                 }
             }
-            let _ = std::fs::remove_dir_all(&dir);
             Some(registry)
         })
         .as_ref()

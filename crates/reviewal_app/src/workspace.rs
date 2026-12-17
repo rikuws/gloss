@@ -10,7 +10,7 @@ use crate::git;
 use crate::launch::Request;
 use crate::panel::{PanelEvent, ReviewPanel};
 use crate::picker::{Picker, PickerEvent, PickerItem};
-use crate::review::{RepoReview, StepRef};
+use crate::review::{RepoReview, ReviewEvent, StepRef};
 use crate::theme::{readable, theme, Theme, TEXT_MIN, UI_FONT};
 use crate::ui::{
     button, h_flex, icon, icon_button, label, readout, small, tooltip, v_flex, ButtonStyle, Icon,
@@ -69,56 +69,63 @@ struct Modal {
 }
 
 /// The commands the palette offers, with the key that already runs each one.
-fn commands() -> Vec<(&'static str, &'static str, Box<dyn Action>)> {
+fn commands() -> Vec<(&'static str, String, Box<dyn Action>)> {
     use crate::file_view as fv;
     let cmd = if cfg!(target_os = "macos") {
         "⌘"
     } else {
         "Ctrl-"
     };
-    let key = |k: &str| -> &'static str { Box::leak(format!("{cmd}{k}").into_boxed_str()) };
+    let key = |k: &str| format!("{cmd}{k}");
+    let plain = |k: &str| k.to_string();
+    let command = |label, key, action: Box<dyn Action>| (label, key, action);
     vec![
-        ("review: next step", "⌥]", Box::new(NextStep)),
-        ("review: previous step", "⌥[", Box::new(PreviousStep)),
-        (
+        command("review: next step", plain("⌥]"), Box::new(NextStep)),
+        command("review: previous step", plain("⌥["), Box::new(PreviousStep)),
+        command(
             "review: ask agent about selection",
-            "⌥A",
+            plain("⌥A"),
             Box::new(AskAgent),
         ),
-        (
+        command(
             "review: resolve note at cursor",
-            "⌥R",
+            plain("⌥R"),
             Box::new(ResolveNoteAtCursor),
         ),
-        (
+        command(
             "review panel: toggle",
             key("B"),
             Box::new(ToggleReviewPanel),
         ),
-        ("file finder: toggle", key("P"), Box::new(FileFinder)),
-        ("editor: find in file", key("F"), Box::new(fv::Find)),
-        ("editor: copy", key("C"), Box::new(fv::Copy)),
-        ("editor: copy path", "", Box::new(fv::CopyPath)),
-        (
+        command("file finder: toggle", key("P"), Box::new(FileFinder)),
+        command("editor: find in file", key("F"), Box::new(fv::Find)),
+        command("editor: copy", key("C"), Box::new(fv::Copy)),
+        command("editor: copy path", plain(""), Box::new(fv::CopyPath)),
+        command(
             "editor: copy permalink to line",
-            "",
+            plain(""),
             Box::new(fv::CopyPermalink),
         ),
-        (
+        command(
             "editor: reveal in file manager",
-            "",
+            plain(""),
             Box::new(fv::RevealInFileManager),
         ),
-        ("workspace: open folder", key("O"), Box::new(Open)),
-        ("pane: close tab", key("W"), Box::new(CloseTab)),
-        ("pane: next tab", "Ctrl-Tab", Box::new(NextTab)),
-        (
+        command("workspace: open folder", key("O"), Box::new(Open)),
+        command("pane: close tab", key("W"), Box::new(CloseTab)),
+        command("pane: next tab", plain("Ctrl-Tab"), Box::new(NextTab)),
+        command(
             "pane: previous tab",
-            "Ctrl-Shift-Tab",
+            plain("Ctrl-Shift-Tab"),
             Box::new(PreviousTab),
         ),
-        ("reviewal: quit", key("Q"), Box::new(crate::Quit)),
+        command("reviewal: quit", key("Q"), Box::new(crate::Quit)),
     ]
+}
+
+/// Whether two paths name the same place, through symlinks too.
+fn same_path(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 struct Tab {
@@ -137,7 +144,9 @@ pub struct Workspace {
     panel_open: bool,
     modal: Option<Modal>,
     focus: FocusHandle,
-    _subscriptions: Vec<Subscription>,
+    _window_subscription: Subscription,
+    /// Dropped and replaced when another repository is opened in this window.
+    _repo_subscriptions: Vec<Subscription>,
 }
 
 impl Focusable for Workspace {
@@ -160,7 +169,8 @@ impl Workspace {
             panel_open: true,
             modal: None,
             focus: cx.focus_handle(),
-            _subscriptions: vec![appearance],
+            _window_subscription: appearance,
+            _repo_subscriptions: Vec::new(),
         };
         this.open_request(request, window, cx);
         window.focus(&this.focus);
@@ -172,7 +182,7 @@ impl Workspace {
         let (Some(review), Some(root)) = (&self.review, &request.root) else {
             return false;
         };
-        git::toplevel(root).is_some_and(|top| top == review.read(cx).root)
+        git::enclosing_repo(root).is_some_and(|top| same_path(&top, &review.read(cx).root))
     }
 
     /// Open what a launch asked for: its repository, then its file at its line.
@@ -213,10 +223,12 @@ impl Workspace {
             return;
         };
         let panel = cx.new(|cx| ReviewPanel::new(review.clone(), cx));
-        self._subscriptions.truncate(1);
-        self._subscriptions
-            .push(cx.observe(&review, |_, _, cx| cx.notify()));
-        self._subscriptions.push(cx.subscribe_in(
+        self._repo_subscriptions = vec![
+            cx.observe(&review, |_, _, cx| cx.notify()),
+            // The status bar counts the seconds of a running answer.
+            cx.subscribe(&review, |_, _, _: &ReviewEvent, cx| cx.notify()),
+        ];
+        self._repo_subscriptions.push(cx.subscribe_in(
             &panel,
             window,
             |this, _, event: &PanelEvent, window, cx| match event {
@@ -272,34 +284,14 @@ impl Workspace {
         cx.notify();
     }
 
-    fn open_modal(&mut self, kind: ModalKind, window: &mut Window, cx: &mut Context<Self>) {
-        let (placeholder, items) = match &kind {
-            ModalKind::Files(files) => (
-                "Go to file",
-                files
-                    .iter()
-                    .map(|path| {
-                        let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
-                        PickerItem {
-                            label: name.to_string().into(),
-                            detail: dir.to_string().into(),
-                            key: "".into(),
-                        }
-                    })
-                    .collect(),
-            ),
-            ModalKind::Commands(_) => (
-                "Run a command",
-                commands()
-                    .into_iter()
-                    .map(|(label, key, _)| PickerItem {
-                        label: label.into(),
-                        detail: "".into(),
-                        key: key.into(),
-                    })
-                    .collect(),
-            ),
-        };
+    fn open_modal(
+        &mut self,
+        kind: ModalKind,
+        placeholder: &'static str,
+        items: Vec<PickerItem>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // A picker opened over another one returns to where the first came from.
         let previous_focus = match self.modal.take() {
             Some(modal) => modal.previous_focus,
@@ -343,16 +335,40 @@ impl Workspace {
 
     fn toggle_file_finder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(review) = &self.review else { return };
-        let files = git::list_files(&review.read(cx).root);
-        self.open_modal(ModalKind::Files(files), window, cx);
+        let files = review.read(cx).all_files.to_vec();
+        let items = files
+            .iter()
+            .map(|path| {
+                let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+                PickerItem {
+                    label: name.to_string().into(),
+                    detail: dir.to_string().into(),
+                    key: "".into(),
+                }
+            })
+            .collect();
+        self.open_modal(ModalKind::Files(files), "Go to file", items, window, cx);
     }
 
     fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let actions = commands()
+        let (items, actions) = commands()
             .into_iter()
-            .map(|(_, _, action)| action)
-            .collect();
-        self.open_modal(ModalKind::Commands(actions), window, cx);
+            .map(|(label, key, action)| {
+                let item = PickerItem {
+                    label: label.into(),
+                    detail: "".into(),
+                    key: key.into(),
+                };
+                (item, action)
+            })
+            .unzip();
+        self.open_modal(
+            ModalKind::Commands(actions),
+            "Run a command",
+            items,
+            window,
+            cx,
+        );
     }
 
     fn prompt_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -617,7 +633,7 @@ impl Workspace {
             } else {
                 // The one filled control on screen is the action that moves the review forward.
                 // While a question is being written, its Ask is the primary and Next steps back.
-                let style = if review.composing {
+                let style = if review.composing() {
                     ButtonStyle::Outlined
                 } else {
                     ButtonStyle::Filled(t.signal)

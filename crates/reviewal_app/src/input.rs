@@ -242,7 +242,7 @@ impl Render for TextInput {
             }
         }
         div()
-            .id("ask-input")
+            .id(("text-input", cx.entity_id()))
             .track_focus(&self.focus)
             .key_context("TextInput")
             .on_key_down(cx.listener(Self::key_down))

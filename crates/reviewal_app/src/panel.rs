@@ -3,7 +3,6 @@
 //! folder), ←/→ collapse and expand; the selected row carries a focus ring while the panel has
 //! focus. F switches the tree between changed files and every file.
 
-use crate::git;
 use crate::review::{byline, color_slot, when, RepoReview, StepRef};
 use crate::theme::{readable, theme, MONO_FONT, NON_TEXT_MIN, TEXT_MIN};
 use crate::tree::{self, TreeRow};
@@ -55,8 +54,6 @@ pub struct ReviewPanel {
     /// false: the tree shows only changed and annotated files (and their folders).
     show_all: bool,
     /// Every file in the repository, listed when "All" is first shown and after each change.
-    all_files: Vec<String>,
-    all_files_generation: Option<u64>,
     rows: Vec<TreeRow>,
     rows_key: Option<(u64, u64)>,
     expanded_generation: u64,
@@ -85,8 +82,6 @@ impl ReviewPanel {
             expanded: HashSet::new(),
             seeded: false,
             show_all: false,
-            all_files: Vec::new(),
-            all_files_generation: None,
             rows: Vec::new(),
             rows_key: None,
             expanded_generation: 0,
@@ -178,16 +173,13 @@ impl ReviewPanel {
             ));
         }
         let files: Vec<String> = if self.show_all {
-            if self.all_files_generation != Some(review.generation) {
-                self.all_files_generation = Some(review.generation);
-                self.all_files = git::list_files(&review.root);
-            }
-            let mut files = self.all_files.clone();
+            let all_files = review.all_files.clone();
+            let mut files = all_files.to_vec();
             // Deleted files are not in the working tree but are still part of the change.
             files.extend(
                 changed
                     .keys()
-                    .filter(|p| !self.all_files.contains(p))
+                    .filter(|p| all_files.binary_search(p).is_err())
                     .cloned(),
             );
             files
