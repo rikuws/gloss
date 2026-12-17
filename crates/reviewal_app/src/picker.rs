@@ -6,8 +6,8 @@ use crate::ui::{h_flex, readout, small, v_flex};
 use gpui::prelude::*;
 use gpui::{
     div, px, uniform_list, App, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, MouseButton, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle,
-    Window,
+    KeyDownEvent, MouseButton, ScrollStrategy, SharedString, Subscription, Task,
+    UniformListScrollHandle, Window,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -20,7 +20,8 @@ pub struct PickerItem {
 }
 
 pub enum PickerEvent {
-    /// The index into the items the picker was created with.
+    /// The index into the items the picker was created with (or, with a source, into the
+    /// items it last answered with).
     Confirm(usize),
     Dismiss,
 }
@@ -81,7 +82,13 @@ pub fn filter(items: &[PickerItem], query: &str) -> Vec<usize> {
     scored.into_iter().map(|(_, ix)| ix).collect()
 }
 
+/// Where a picker gets its items when they depend on the query (find in project): asked on
+/// every change, answered off the main thread. A newer question drops the older answer.
+pub type Source = Box<dyn Fn(String, &mut App) -> Task<Vec<PickerItem>>>;
+
 pub struct Picker {
+    source: Option<Source>,
+    pending: Option<Task<()>>,
     input: Entity<TextInput>,
     items: Vec<PickerItem>,
     shown: Vec<usize>,
@@ -111,16 +118,14 @@ impl Picker {
                 &input,
                 window,
                 |this, _, event: &InputEvent, _, cx| match event {
-                    InputEvent::Changed => {
-                        let query = this.input.read(cx).text().to_string();
-                        this.shown = filter(&this.items, &query);
-                        this.select(0, cx);
-                    }
+                    InputEvent::Changed => this.query_changed(cx),
                     InputEvent::Submit | InputEvent::SubmitBack => this.confirm(cx),
                     InputEvent::Cancel => cx.emit(PickerEvent::Dismiss),
                 },
             );
         Self {
+            source: None,
+            pending: None,
             input,
             shown: (0..items.len()).collect(),
             items,
@@ -128,6 +133,33 @@ impl Picker {
             scroll: UniformListScrollHandle::new(),
             _subscription: subscription,
         }
+    }
+
+    /// Ask `source` for the items instead of filtering a fixed list.
+    pub fn with_source(mut self, source: Source) -> Self {
+        self.source = Some(source);
+        self
+    }
+
+    fn query_changed(&mut self, cx: &mut Context<Self>) {
+        let query = self.input.read(cx).text().to_string();
+        let Some(source) = &self.source else {
+            self.shown = filter(&self.items, &query);
+            self.select(0, cx);
+            return;
+        };
+        let answer = source(query, cx);
+        self.pending = Some(cx.spawn(async move |this, cx| {
+            let items = answer.await;
+            this.update(cx, |this, cx| {
+                this.shown = (0..items.len()).collect();
+                this.items = items;
+                this.pending = None;
+                this.select(0, cx);
+            })
+            .ok();
+        }));
+        cx.notify();
     }
 
     fn select(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -192,7 +224,16 @@ impl Render for Picker {
                 div()
                     .px(px(12.))
                     .py(px(10.))
-                    .child(small("No matches").text_color(t.muted))
+                    .child(
+                        small(if self.pending.is_some() {
+                            "Searching…"
+                        } else if self.source.is_some() && self.input.read(cx).text().is_empty() {
+                            "Type to search the project"
+                        } else {
+                            "No matches"
+                        })
+                        .text_color(t.muted),
+                    )
                     .into_any_element()
             } else {
                 uniform_list(

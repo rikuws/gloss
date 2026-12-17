@@ -16,7 +16,8 @@ gaps from the list below and re-measures.
 
 ## Score
 
-Round 6 (2026-12-17): **32 of 48 items match, 11 are partial, 5 are missing.**
+Round 7 (2026-12-17): **33 of 48 items match, 11 are partial, 4 are missing.**
+Round 6 (2026-12-17): 32 of 48 match, 11 partial, 5 missing.
 Round 5 (2026-12-17): 30 of 48 match, 12 partial, 6 missing.
 Round 4 (2026-12-17): 28 of 48 match, 11 partial, 9 missing.
 Scope set (2026-12-17): three essentials added, so 26 of 48 match, 11 partial, 11 missing.
@@ -92,9 +93,9 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 38 | Ask: composer in a card or under the selection, Switch agent, streamed answer, Stop, Try again, Dismiss | ✓ | Agents run exactly as in Reviewal (read-only, non-interactive). |
 | 39 | Composer input | ◐ | Types, pastes, moves by line. No IME, no soft wrap, no text selection. |
 | 40 | ⌥A, ⌥R, ⌥[ and ⌥] | ✓ | |
-| 41 | Character-level cursor and selection, copy | ✗ | Selection is by whole lines. |
+| 41 | Character-level cursor and selection, copy | ✓ | Click, drag, double click (word), triple click (line); arrows, ⌥ or Ctrl arrows by word, Home and End, ⌘↑ and ⌘↓, all with Shift to extend; select all; copy keeps the file's tabs. Removed lines cannot be selected. |
 | 42 | Right-click menu: Ask, navigation, Copy, Copy Permalink, File History, Reveal | ◐ | Ask, Copy, Copy Path, Copy Permalink to Line, Find in File, Reveal. Missing: Go to Definition and References (need a language server), File History. |
-| 43 | Find in file, find in project | ◐ | Find in file (⌘F, Enter and Shift-Enter, match count) with match case, whole word and regular expression toggles. Missing: find in project. |
+| 43 | Find in file, find in project | ◐ | Find in file (⌘F, Enter and Shift-Enter, match count) with match case, whole word and regular expression toggles. Find in project (⌘⇧F) lists matching lines and opens the one chosen. Missing: a results tab with context, and regex or path filters in project search. |
 | 44 | Soft wrap and horizontal scrolling for long lines | ✓ | Shift-wheel or a sideways swipe scrolls long lines; `soft_wrap: "editor_width"` wraps them instead. |
 
 ### Essentials

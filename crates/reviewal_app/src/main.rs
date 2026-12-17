@@ -16,6 +16,7 @@ mod launch;
 mod markdown;
 mod panel;
 mod picker;
+mod project_search;
 mod review;
 mod settings;
 mod state;
@@ -123,6 +124,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-o", ws::Open, None),
         KeyBinding::new("secondary-p", ws::FileFinder, None),
         KeyBinding::new("secondary-shift-p", ws::CommandPalette, None),
+        KeyBinding::new("secondary-shift-f", ws::FindInProject, None),
         KeyBinding::new("secondary-w", ws::CloseTab, None),
         KeyBinding::new("ctrl-tab", ws::NextTab, None),
         KeyBinding::new("ctrl-shift-tab", ws::PreviousTab, None),
@@ -205,6 +207,7 @@ fn menus() -> Vec<Menu> {
                 MenuItem::action("Copy Permalink to Line", file_view::CopyPermalink),
                 MenuItem::separator(),
                 MenuItem::action("Find in File", file_view::Find),
+                MenuItem::action("Find in Project…", ws::FindInProject),
             ],
         },
         Menu {

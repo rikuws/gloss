@@ -9,7 +9,8 @@ use crate::file_view::{FileView, FileViewEvent};
 use crate::git;
 use crate::launch::Request;
 use crate::panel::{PanelEvent, ReviewPanel};
-use crate::picker::{Picker, PickerEvent, PickerItem};
+use crate::picker::{self, Picker, PickerEvent, PickerItem};
+use crate::project_search::{self, Hit};
 use crate::review::{RepoReview, ReviewEvent, StepRef};
 use crate::settings::{settings, MAX_PANEL_WIDTH, MIN_PANEL_WIDTH};
 use crate::theme::{readable, theme, Theme, TEXT_MIN};
@@ -23,7 +24,11 @@ use gpui::{
     Subscription, Window, WindowControlArea,
 };
 use reviewal_core::{resolve_anchor, schema::Severity, PreparedText};
+use std::cell::RefCell;
 use std::path::Path;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 actions!(
@@ -48,6 +53,8 @@ actions!(
         FileFinder,
         /// Run a command by name.
         CommandPalette,
+        /// Find text in every file of the project.
+        FindInProject,
         /// Minimize the window.
         Minimize,
         /// Zoom the window.
@@ -63,6 +70,8 @@ const STATUS_BAR_HEIGHT: f32 = 28.;
 enum ModalKind {
     Files(Vec<String>),
     Commands(Vec<Box<dyn Action>>),
+    /// Find in project: the hits behind the items the picker shows now.
+    Search(Rc<RefCell<Vec<Hit>>>),
 }
 
 struct Modal {
@@ -104,6 +113,12 @@ fn commands() -> Vec<(&'static str, String, Box<dyn Action>)> {
         ),
         command("file finder: toggle", key("P"), Box::new(FileFinder)),
         command("editor: find in file", key("F"), Box::new(fv::Find)),
+        command(
+            "search: find in project",
+            key("Shift-F"),
+            Box::new(FindInProject),
+        ),
+        command("editor: select all", key("A"), Box::new(fv::SelectAll)),
         command("editor: copy", key("C"), Box::new(fv::Copy)),
         command("editor: copy path", plain(""), Box::new(fv::CopyPath)),
         command(
@@ -313,6 +328,7 @@ impl Workspace {
         kind: ModalKind,
         placeholder: &'static str,
         items: Vec<PickerItem>,
+        source: Option<picker::Source>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -321,7 +337,13 @@ impl Workspace {
             Some(modal) => modal.previous_focus,
             None => window.focused(cx),
         };
-        let picker = cx.new(|cx| Picker::new(placeholder, items, window, cx));
+        let picker = cx.new(|cx| {
+            let picker = Picker::new(placeholder, items, window, cx);
+            match source {
+                Some(source) => picker.with_source(source),
+                None => picker,
+            }
+        });
         let subscription = cx.subscribe_in(
             &picker,
             window,
@@ -340,6 +362,12 @@ impl Workspace {
                         ModalKind::Commands(mut actions) => {
                             if *ix < actions.len() {
                                 window.dispatch_action(actions.swap_remove(*ix), cx);
+                            }
+                        }
+                        ModalKind::Search(hits) => {
+                            let hit = hits.borrow().get(*ix).cloned();
+                            if let Some(hit) = hit {
+                                this.open_file(&hit.path, Some(hit.line), false, window, cx);
                             }
                         }
                     }
@@ -371,7 +399,56 @@ impl Workspace {
                 }
             })
             .collect();
-        self.open_modal(ModalKind::Files(files), "Go to file", items, window, cx);
+        self.open_modal(
+            ModalKind::Files(files),
+            "Go to file",
+            items,
+            None,
+            window,
+            cx,
+        );
+    }
+
+    fn find_in_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(review) = &self.review else { return };
+        let (root, files) = {
+            let review = review.read(cx);
+            (review.root.clone(), review.all_files.clone())
+        };
+        let hits: Rc<RefCell<Vec<Hit>>> = Rc::default();
+        // Each question outdates the one before: a search still running stops at its next file.
+        let asked = Arc::new(AtomicU64::new(0));
+        let shown = hits.clone();
+        let source: picker::Source = Box::new(move |query, cx| {
+            let (root, files, asked) = (root.clone(), files.clone(), asked.clone());
+            let mine = asked.fetch_add(1, Ordering::SeqCst) + 1;
+            let search = cx.background_executor().spawn(async move {
+                let outdated = || asked.load(Ordering::SeqCst) != mine;
+                project_search::search(&root, &files, &query, &outdated)
+            });
+            let shown = shown.clone();
+            cx.spawn(async move |_| {
+                let found = search.await;
+                let items = found
+                    .iter()
+                    .map(|hit| PickerItem {
+                        label: format!("{}:{}", hit.path, hit.line).into(),
+                        detail: hit.text.clone().into(),
+                        key: "".into(),
+                    })
+                    .collect();
+                *shown.borrow_mut() = found;
+                items
+            })
+        });
+        self.open_modal(
+            ModalKind::Search(hits),
+            "Find in project",
+            Vec::new(),
+            Some(source),
+            window,
+            cx,
+        );
     }
 
     fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -390,6 +467,7 @@ impl Workspace {
             ModalKind::Commands(actions),
             "Run a command",
             items,
+            None,
             window,
             cx,
         );
@@ -1059,6 +1137,9 @@ impl Render for Workspace {
             .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(
                 cx.listener(|this, _: &FileFinder, window, cx| this.toggle_file_finder(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &FindInProject, window, cx| this.find_in_project(window, cx)),
             )
             .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
                 this.toggle_command_palette(window, cx)
