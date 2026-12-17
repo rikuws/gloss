@@ -11,7 +11,6 @@ name = "reviewal"
 path = "src/main.rs"
 
 [dependencies]
-anyhow = "1"
 futures = "0.3"
 giallo = { version = "0.3.1", features = ["dump"] }
 gpui = "0.2"
