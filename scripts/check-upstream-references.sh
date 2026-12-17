@@ -29,10 +29,15 @@ if [[ -n "$named_files" ]]; then
   failed=1
 fi
 
-# Every crate of theirs is published as gpui, gpui-*, gpui_* or zed-*.
-found=$(sed -n 's/^name = "\(gpui\|gpui[-_][^"]*\|zed[-_][^"]*\)"$/\1/p' Cargo.lock | sort -u)
-allowed=$(grep -v -E '^(#|$)' "$allowlist" | sort -u)
-unexpected=$(comm -23 <(echo "$found") <(echo "$allowed"))
+# Every crate of theirs is published as gpui, gpui-*, gpui_*, zed or zed-*. POSIX ERE and the C
+# locale keep this the same on macOS and Linux.
+found=$(sed -nE 's/^name = "(gpui|gpui[-_][^"]*|zed|zed[-_][^"]*)"$/\1/p' Cargo.lock | LC_ALL=C sort -u)
+if [[ -z "$found" ]]; then
+  echo "Expected GPUI crates in Cargo.lock but found none; check the parser." >&2
+  exit 1
+fi
+allowed=$(grep -v -E '^(#|$)' "$allowlist" | LC_ALL=C sort -u)
+unexpected=$(LC_ALL=C comm -23 <(printf '%s\n' "$found") <(printf '%s\n' "$allowed"))
 if [[ -n "$unexpected" ]]; then
   echo "Cargo.lock has crates from GPUI's publisher that are not in $allowlist:" >&2
   echo "$unexpected" >&2
