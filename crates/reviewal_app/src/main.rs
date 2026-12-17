@@ -21,6 +21,7 @@ mod panel;
 mod picker;
 mod project_search;
 mod review;
+mod search_view;
 mod settings;
 mod state;
 mod syntax;

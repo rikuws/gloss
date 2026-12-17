@@ -16,7 +16,7 @@ gaps from the list below and re-measures.
 
 ## Score
 
-Round 11 (2026-12-17): **42 of 48 items match, 6 are partial, none is missing.**
+Round 12 (2026-12-17): **43 of 48 items match, 5 are partial, none is missing.**
 Round 6 (2026-12-17): 32 of 48 match, 11 partial, 5 missing.
 Round 5 (2026-12-17): 30 of 48 match, 12 partial, 6 missing.
 Round 4 (2026-12-17): 28 of 48 match, 11 partial, 9 missing.
@@ -95,7 +95,7 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 40 | ⌥A, ⌥R, ⌥[ and ⌥] | ✓ | |
 | 41 | Character-level cursor and selection, copy | ✓ | Click, drag, double click (word), triple click (line); arrows, ⌥ or Ctrl arrows by word, Home and End, ⌘↑ and ⌘↓, all with Shift to extend; select all; copy keeps the file's tabs. Removed lines cannot be selected. |
 | 42 | Right-click menu: Ask, navigation, Copy, Copy Permalink, File History, Reveal | ✓ | Ask, Go to Definition, Find All References, Copy, Copy Path, Copy Permalink to Line, Find in File, File History, Reveal. File History lists the file's commits and opens the chosen one on its host (it does not show the diff in the app). |
-| 43 | Find in file, find in project | ◐ | Find in file (⌘F, Enter and Shift-Enter, match count) and find in project (⌘⇧F), both with match case, whole word and regular expression toggles. Project hits are listed with their line and open on Enter. Missing: a results tab with context, and path filters. |
+| 43 | Find in file, find in project | ✓ | Find in file (⌘F, Enter and Shift-Enter, match count) and find in project (⌘⇧F) as a tab: every hit with two lines of context, grouped by file, opened by a click. Both have match case, whole word and regular expression toggles; the project search also filters by path (`src, *.ts, !test`). The results are a list to click, not a buffer to move a cursor in. |
 | 44 | Soft wrap and horizontal scrolling for long lines | ✓ | Shift-wheel or a sideways swipe scrolls long lines; `soft_wrap: "editor_width"` wraps them instead. |
 
 ### Essentials

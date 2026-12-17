@@ -113,12 +113,17 @@ impl Workspace {
             })
             .collect();
         let hits = Rc::new(RefCell::new(hits));
-        self.open_modal(ModalKind::Search(hits), title, items, None, window, cx);
+        self.open_modal(ModalKind::Search(hits), title, items, window, cx);
     }
 
     /// The commits that changed the open file, newest first, to choose from.
     pub(super) fn file_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(review), Some(tab)) = (&self.review, self.pane().active_tab()) else {
+        let (Some(review), Some(tab)) = (
+            &self.review,
+            self.pane()
+                .active_tab()
+                .filter(|tab| tab.view.file().is_some()),
+        ) else {
             return;
         };
         let (root, path) = (review.read(cx).root.clone(), tab.path.clone());
@@ -160,7 +165,6 @@ impl Workspace {
                     ModalKind::Commits(commits),
                     "File history",
                     items,
-                    None,
                     window,
                     cx,
                 );

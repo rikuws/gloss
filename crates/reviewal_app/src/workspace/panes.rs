@@ -1,10 +1,41 @@
 //! The centre of the window: one or more panes side by side, each with its own tabs.
 
 use super::*;
+use crate::search_view::{SearchEvent, SearchView};
+
+/// What a tab shows.
+pub(super) enum TabView {
+    File(Entity<FileView>),
+    Search(Entity<SearchView>),
+}
+
+impl TabView {
+    pub fn file(&self) -> Option<&Entity<FileView>> {
+        match self {
+            Self::File(view) => Some(view),
+            Self::Search(_) => None,
+        }
+    }
+
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match self {
+            Self::File(view) => view.focus_handle(cx),
+            Self::Search(view) => view.focus_handle(cx),
+        }
+    }
+
+    fn entity_id(&self) -> gpui::EntityId {
+        match self {
+            Self::File(view) => view.entity_id(),
+            Self::Search(view) => view.entity_id(),
+        }
+    }
+}
 
 pub(super) struct Tab {
+    /// Repo-relative for a file; the search tab's is its title.
     pub path: String,
-    pub view: Entity<FileView>,
+    pub view: TabView,
     /// Opened by a single click in the tree: the next such open reuses this tab.
     pub preview: bool,
     /// Kept at the left of its pane, and not closed by ⌘W or "Close Others".
@@ -74,7 +105,7 @@ impl Workspace {
         );
         Tab {
             path: path.to_string(),
-            view,
+            view: TabView::File(view),
             preview,
             pinned: false,
             _subscription: subscription,
@@ -103,7 +134,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<FileView> {
-        let found = self.pane().tabs.iter().position(|t| t.path == path);
+        let found = self
+            .pane()
+            .tabs
+            .iter()
+            .position(|t| t.path == path && t.view.file().is_some());
         let ix = match found {
             Some(ix) => {
                 if !preview {
@@ -128,13 +163,50 @@ impl Workspace {
         };
         let pane = &mut self.panes[self.pane];
         pane.active = Some(ix);
-        let view = pane.tabs[ix].view.clone();
+        let view = pane.tabs[ix]
+            .view
+            .file()
+            .cloned()
+            .expect("the tab was found or made as a file");
         if let Some(line) = line {
             view.update(cx, |view, _| view.reveal_line(line));
         }
         window.focus(&view.focus_handle(cx));
         cx.notify();
         view
+    }
+
+    /// Project search: its tab, made in the current pane the first time, with the query ready
+    /// to type over.
+    pub(super) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(review) = self.review.clone() else {
+            return;
+        };
+        let open = self.panes.iter().enumerate().find_map(|(pane, p)| {
+            let ix = p.tabs.iter().position(|t| t.view.file().is_none())?;
+            Some((pane, ix))
+        });
+        let (pane, ix) = match open {
+            Some(place) => place,
+            None => {
+                let view = cx.new(|cx| SearchView::new(review, window, cx));
+                let subscription =
+                    cx.subscribe_in(&view, window, |this, _, event: &SearchEvent, window, cx| {
+                        let SearchEvent::Open { path, line } = event;
+                        this.open_file(path, Some(*line), true, window, cx);
+                    });
+                let tabs = &mut self.panes[self.pane].tabs;
+                tabs.push(Tab {
+                    path: "Search".into(),
+                    view: TabView::Search(view),
+                    preview: false,
+                    pinned: false,
+                    _subscription: subscription,
+                });
+                (self.pane, tabs.len() - 1)
+            }
+        };
+        self.activate_tab(pane, ix, window, cx);
     }
 
     /// Give the keys to what the current pane shows, or to the window when it shows nothing.
@@ -220,13 +292,18 @@ impl Workspace {
     /// Show the current file in a new pane, at the same line: to the right of this pane's
     /// column, or below this pane in the same column.
     pub(super) fn split(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.pane().active_tab() else {
+        // Only a file splits; the search stays where it is.
+        let Some((path, file)) = self
+            .pane()
+            .active_tab()
+            .and_then(|tab| Some((tab.path.clone(), tab.view.file()?.clone())))
+        else {
             return;
         };
-        let (path, line) = (tab.path.clone(), tab.view.read(cx).cursor_line());
+        let line = file.read(cx).cursor_line();
         let tab = self.new_tab(&path, false, window, cx);
-        if let Some(line) = line {
-            tab.view.update(cx, |view, _| view.reveal_line(line));
+        if let (Some(line), Some(view)) = (line, tab.view.file()) {
+            view.update(cx, |view, _| view.reveal_line(line));
         }
         let run = self
             .columns()
@@ -495,7 +572,9 @@ impl Workspace {
     }
 
     pub(super) fn active_view(&self) -> Option<Entity<FileView>> {
-        self.pane().active_tab().map(|t| t.view.clone())
+        self.pane()
+            .active_tab()
+            .and_then(|t| t.view.file().cloned())
     }
 
     fn render_tab_bar(&self, pane_ix: usize, cx: &mut Context<Self>) -> impl IntoElement {
@@ -511,7 +590,13 @@ impl Workspace {
         for (ix, tab) in pane.tabs.iter().enumerate() {
             let active = pane.active == Some(ix);
             let name = tab.path.rsplit('/').next().unwrap_or(&tab.path).to_string();
-            let path = tab.path.clone();
+            let (glyph, path) = match &tab.view {
+                TabView::File(_) => (crate::file_icon::file_icon(&name), tab.path.clone()),
+                TabView::Search(view) => (
+                    Icon::Search,
+                    format!("Project search: {}", view.read(cx).query(cx)),
+                ),
+            };
             let hover = t.hover;
             let drop_bg = t.selected;
             let drag_name = SharedString::from(name.clone());
@@ -529,7 +614,7 @@ impl Workspace {
                     .border_color(t.border_variant)
                     .when(active, |d| d.bg(t.tab_active))
                     .when(!active, |d| d.border_b_1())
-                    .child(icon(crate::file_icon::file_icon(&name), 14., t.muted))
+                    .child(icon(glyph, 14., t.muted))
                     .child(
                         label(name)
                             .text_color(if active && current { t.text } else { t.muted })
@@ -715,8 +800,14 @@ impl Workspace {
                             }
                         }))
                         .child(self.render_tab_bar(ix, cx))
-                        .child(self.render_breadcrumbs(&tab.path, &tab.view, cx))
-                        .child(div().flex_1().min_h_0().child(tab.view.clone())),
+                        .map(|d| match &tab.view {
+                            TabView::File(view) => d
+                                .child(self.render_breadcrumbs(&tab.path, view, cx))
+                                .child(div().flex_1().min_h_0().child(view.clone())),
+                            TabView::Search(view) => {
+                                d.child(div().flex_1().min_h_0().child(view.clone()))
+                            }
+                        }),
                 );
             }
             if at > 0 {

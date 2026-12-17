@@ -5,12 +5,11 @@
 //!  - status bar: open notes and severities, the agent that is answering, and the keys that move
 //!    a review along
 
-use crate::file_view::find::FindOptions;
 use crate::file_view::{FileView, FileViewEvent};
 use crate::git;
 use crate::launch::Request;
 use crate::panel::{PanelEvent, ReviewPanel};
-use crate::picker::{self, Picker, PickerEvent, PickerItem};
+use crate::picker::{Picker, PickerEvent, PickerItem};
 use crate::project_search::{self, Hit};
 use crate::review::{RepoReview, ReviewEvent, StepRef};
 use crate::settings::{settings, MAX_PANEL_WIDTH, MIN_PANEL_WIDTH};
@@ -25,11 +24,9 @@ use gpui::{
     PathPromptOptions, Pixels, Point, SharedString, Subscription, Task, Window, WindowControlArea,
 };
 use reviewal_core::{resolve_anchor, schema::Severity, PreparedText};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
 use std::time::Duration;
 
 mod code;
@@ -393,7 +390,6 @@ impl Workspace {
         kind: ModalKind,
         placeholder: &'static str,
         items: Vec<PickerItem>,
-        source: Option<(picker::Source, Rc<Cell<FindOptions>>)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -402,13 +398,7 @@ impl Workspace {
             Some(modal) => modal.previous_focus,
             None => window.focused(cx),
         };
-        let picker = cx.new(|cx| {
-            let picker = Picker::new(placeholder, items, window, cx);
-            match source {
-                Some((source, options)) => picker.with_source(source).with_options(options),
-                None => picker,
-            }
-        });
+        let picker = cx.new(|cx| Picker::new(placeholder, items, window, cx));
         let subscription = cx.subscribe_in(
             &picker,
             window,
@@ -469,59 +459,7 @@ impl Workspace {
                 }
             })
             .collect();
-        self.open_modal(
-            ModalKind::Files(files),
-            "Go to file",
-            items,
-            None,
-            window,
-            cx,
-        );
-    }
-
-    fn find_in_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(review) = &self.review else { return };
-        let (root, files) = {
-            let review = review.read(cx);
-            (review.root.clone(), review.all_files.clone())
-        };
-        let hits: Rc<RefCell<Vec<Hit>>> = Rc::default();
-        // Each question outdates the one before: a search still running stops at its next file.
-        let asked = Arc::new(AtomicU64::new(0));
-        let shown = hits.clone();
-        let options: Rc<Cell<FindOptions>> = Rc::default();
-        let chosen = options.clone();
-        let source: picker::Source = Box::new(move |query, cx| {
-            let (root, files, asked) = (root.clone(), files.clone(), asked.clone());
-            let options = chosen.get();
-            let mine = asked.fetch_add(1, Ordering::SeqCst) + 1;
-            let search = cx.background_executor().spawn(async move {
-                let outdated = || asked.load(Ordering::SeqCst) != mine;
-                project_search::search(&root, &files, &query, options, &outdated)
-            });
-            let shown = shown.clone();
-            cx.spawn(async move |_| {
-                let found = search.await;
-                let items = found
-                    .iter()
-                    .map(|hit| PickerItem {
-                        label: format!("{}:{}", hit.path, hit.line).into(),
-                        detail: hit.text.clone().into(),
-                        key: "".into(),
-                    })
-                    .collect();
-                *shown.borrow_mut() = found;
-                items
-            })
-        });
-        self.open_modal(
-            ModalKind::Search(hits),
-            "Find in project",
-            Vec::new(),
-            Some((source, options)),
-            window,
-            cx,
-        );
+        self.open_modal(ModalKind::Files(files), "Go to file", items, window, cx);
     }
 
     fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -540,7 +478,6 @@ impl Workspace {
             ModalKind::Commands(actions),
             "Run a command",
             items,
-            None,
             window,
             cx,
         );
@@ -1057,7 +994,7 @@ impl Render for Workspace {
                 cx.listener(|this, _: &FileFinder, window, cx| this.toggle_file_finder(window, cx)),
             )
             .on_action(
-                cx.listener(|this, _: &FindInProject, window, cx| this.find_in_project(window, cx)),
+                cx.listener(|this, _: &FindInProject, window, cx| this.open_search(window, cx)),
             )
             .on_action(
                 cx.listener(|this, _: &ShowProblems, window, cx| this.show_problems(window, cx)),

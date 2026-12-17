@@ -280,7 +280,7 @@ impl Focusable for FileView {
     }
 }
 
-fn expand_tabs(line: &str) -> String {
+pub(crate) fn expand_tabs(line: &str) -> String {
     if !line.contains('\t') {
         return line.to_string();
     }
