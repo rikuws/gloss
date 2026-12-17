@@ -19,7 +19,7 @@ impl Workspace {
             FileViewEvent::GoToStep(step) => self.navigate_to_step(step.clone(), window, cx),
             FileViewEvent::Open(place) => self.open_place(place, window, cx),
             FileViewEvent::Places { title, places } => {
-                self.choose_place(title, places.clone(), window, cx)
+                self.choose_place(title, places.clone(), window, cx);
             }
             FileViewEvent::Notice(text) => self.say(text.clone(), cx),
             FileViewEvent::TrailChanged => cx.notify(),
@@ -190,7 +190,7 @@ impl Workspace {
         let Some(review) = &self.review else { return };
         let intel = review.read(cx).intel.read(cx);
         let mut found: Vec<_> = intel.all_diagnostics().collect();
-        found.sort_by_key(|(path, d)| (d.level, path.to_string(), d.range.start));
+        found.sort_by_key(|(path, d)| (d.level, (*path).clone(), d.range.start));
         let hits: Vec<Hit> = found
             .into_iter()
             .take(project_search::MAX_HITS)

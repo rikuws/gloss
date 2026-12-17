@@ -83,7 +83,7 @@ fn parse(text: &str) -> Vec<Block> {
 
     fn push_block(stack: &mut [Frame], block: Block) {
         match stack.last_mut() {
-            Some(Frame::Root(b)) | Some(Frame::Quote(b)) | Some(Frame::Item(b)) => b.push(block),
+            Some(Frame::Root(b) | Frame::Quote(b) | Frame::Item(b)) => b.push(block),
             Some(Frame::List { items, .. }) => items.push(vec![block]),
             None => {}
         }

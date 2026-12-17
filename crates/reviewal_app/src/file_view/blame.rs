@@ -63,7 +63,7 @@ pub(crate) fn commit_link(remote: &str, sha: &str) -> Option<String> {
         rest.split_once(':')?
     } else {
         let rest = remote.split_once("://")?.1;
-        let rest = rest.rsplit_once('@').map(|(_, r)| r).unwrap_or(rest);
+        let rest = rest.rsplit_once('@').map_or(rest, |(_, r)| r);
         rest.split_once('/')?
     };
     Some(format!("https://{host}/{repo}/commit/{sha}"))
@@ -177,7 +177,7 @@ impl FileView {
                         .text_color(t.muted),
                 )
                 .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                    this.blame_hovered(line, Part::Hint, *over, cx)
+                    this.blame_hovered(line, Part::Hint, *over, cx);
                 }))
                 // A click on the hint is not a click on the code.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -400,7 +400,7 @@ impl FileView {
             .line_height(px(18.))
             .text_color(t.text)
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                this.blame_hovered(line, Part::Popover, *over, cx)
+                this.blame_hovered(line, Part::Popover, *over, cx);
             }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(tabs)

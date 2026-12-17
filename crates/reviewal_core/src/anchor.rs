@@ -246,7 +246,7 @@ fn seq_similarity(want: &[String], have: &[String]) -> f64 {
     }
     let mut s = 0.0;
     for i in &used {
-        s += line_similarity(&want[*i], have.get(*i).map(String::as_str).unwrap_or(""));
+        s += line_similarity(&want[*i], have.get(*i).map_or("", String::as_str));
     }
     s / used.len() as f64
 }
@@ -310,7 +310,7 @@ fn with_cols(
     method: Method,
     lines: &[String],
 ) -> Resolved {
-    let line_len = |n: usize| lines.get(n).map(|l| js_len(l)).unwrap_or(0) as u32;
+    let line_len = |n: usize| lines.get(n).map_or(0, |l| js_len(l)) as u32;
     Resolved {
         start_line: (start + 1) as u32,
         end_line: (start + len) as u32,

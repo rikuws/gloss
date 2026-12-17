@@ -15,7 +15,7 @@ pub(super) fn permalink(
         rest.split_once(':')?
     } else {
         let rest = remote.split_once("://")?.1;
-        let rest = rest.rsplit_once('@').map(|(_, r)| r).unwrap_or(rest);
+        let rest = rest.rsplit_once('@').map_or(rest, |(_, r)| r);
         rest.split_once('/')?
     };
     let lines = if start == end {

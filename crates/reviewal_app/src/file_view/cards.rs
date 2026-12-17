@@ -38,14 +38,14 @@ impl FileView {
                                 .start(Icon::RefreshCw)
                                 .build(cx)
                                 .on_click(move |_, _, cx| {
-                                    retry_review.update(cx, |r, cx| r.retry(&retry_id, cx))
+                                    retry_review.update(cx, |r, cx| r.retry(&retry_id, cx));
                                 }),
                         )
                         .child(
                             button(format!("dismiss-{thread}"), "Dismiss")
                                 .build(cx)
                                 .on_click(move |_, _, cx| {
-                                    review.update(cx, |r, cx| r.stop(&id, cx))
+                                    review.update(cx, |r, cx| r.stop(&id, cx));
                                 }),
                         ),
                 );
@@ -331,7 +331,13 @@ impl FileView {
                 .tooltip(tip)
                 .build(cx)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_composer(seed.clone(), thread.clone(), Some(host.clone()), window, cx)
+                    this.open_composer(
+                        seed.clone(),
+                        thread.clone(),
+                        Some(host.clone()),
+                        window,
+                        cx,
+                    );
                 })),
             );
         }
@@ -347,7 +353,7 @@ impl FileView {
                         .tooltip("Previous step (⌥[)")
                         .build(cx)
                         .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(FileViewEvent::GoToStep(prev.clone()))
+                            cx.emit(FileViewEvent::GoToStep(prev.clone()));
                         })),
                 );
             }
@@ -367,7 +373,7 @@ impl FileView {
                     .tooltip("Next step (⌥])")
                     .build(cx)
                     .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(FileViewEvent::GoToStep(next.clone()))
+                        cx.emit(FileViewEvent::GoToStep(next.clone()));
                     })),
                 );
             } else {

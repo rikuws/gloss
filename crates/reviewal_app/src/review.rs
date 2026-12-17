@@ -596,10 +596,9 @@ fn poll(input: PollInput) -> PollResult {
         }
         let against = base
             .as_ref()
-            .map(|b| b.sha.clone())
-            .unwrap_or_else(|| "HEAD".into());
+            .map_or_else(|| "HEAD".into(), |b| b.sha.clone());
         let counts = git::numstat(root, &against);
-        for f in files.iter_mut() {
+        for f in &mut files {
             if let Some((a, r)) = counts.get(&f.path) {
                 (f.added, f.removed) = (*a, *r);
             } else if f.status == '?' {
@@ -701,10 +700,10 @@ pub fn ago(then: i64) -> String {
 
 /// "37 minutes ago" plus the exact UTC time for a tooltip.
 pub fn when(iso: &str) -> (String, String) {
-    let exact = iso
-        .get(..16)
-        .map(|s| format!("{} UTC", s.replace('T', " ")))
-        .unwrap_or_else(|| iso.to_string());
+    let exact = iso.get(..16).map_or_else(
+        || iso.to_string(),
+        |s| format!("{} UTC", s.replace('T', " ")),
+    );
     (relative_time(iso), exact)
 }
 

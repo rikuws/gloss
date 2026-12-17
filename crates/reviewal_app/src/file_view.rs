@@ -675,7 +675,7 @@ impl FileView {
     }
 
     fn line_count(&self) -> u32 {
-        self.doc.as_ref().map(|d| d.lines.len() as u32).unwrap_or(0)
+        self.doc.as_ref().map_or(0, |d| d.lines.len() as u32)
     }
 
     fn gutter_width(&self) -> f32 {
@@ -1213,7 +1213,7 @@ impl FileView {
             return div().into_any_element();
         };
         let ix = (n as usize).saturating_sub(1);
-        let text = doc.lines.get(ix).map(String::as_str).unwrap_or("");
+        let text = doc.lines.get(ix).map_or("", String::as_str);
         let empty = LineColors::new();
         let colors = doc.colors.get(ix).unwrap_or(&empty);
         let added = doc.added.get(ix).copied().unwrap_or(false);
@@ -1310,13 +1310,13 @@ impl FileView {
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     let pos = this.position_at(n, &down, event.position);
-                    this.line_mouse_down(pos, event, window, cx)
+                    this.line_mouse_down(pos, event, window, cx);
                 }),
             )
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
                 if this.dragging {
                     let pos = this.position_at(n, &moved, event.position);
-                    this.line_mouse_move(pos, event, cx)
+                    this.line_mouse_move(pos, event, cx);
                 } else if event.pressed_button.is_none() {
                     let over = moved.index_for_position(event.position).ok();
                     this.pointer_over_code(n, over, event.position, cx);
@@ -1352,7 +1352,7 @@ impl FileView {
         let Some(h) = doc.hunks.get(hunk) else {
             return div().into_any_element();
         };
-        let text = expand_tabs(h.removed.get(i).map(String::as_str).unwrap_or(""));
+        let text = expand_tabs(h.removed.get(i).map_or("", String::as_str));
         let empty = LineColors::new();
         let colors = (h.old_start as usize + i)
             .checked_sub(1)
@@ -1462,7 +1462,7 @@ impl Render for FileView {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     this.dragging = false;
-                    this.end_scrollbar_drag(cx)
+                    this.end_scrollbar_drag(cx);
                 }),
             )
             // Released outside the view (over the panel, the title bar): the drag ends too.
@@ -1470,7 +1470,7 @@ impl Render for FileView {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     this.dragging = false;
-                    this.end_scrollbar_drag(cx)
+                    this.end_scrollbar_drag(cx);
                 }),
             )
             .children(self.render_find_bar(&t, cx))
@@ -1495,7 +1495,7 @@ impl Render for FileView {
                         canvas(
                             |_, _, _| (),
                             move |bounds, _, window, _| {
-                                let view = view.clone();
+                                let view = view;
                                 window.on_mouse_event(
                                     move |event: &ScrollWheelEvent, phase, _, cx| {
                                         if phase != DispatchPhase::Capture

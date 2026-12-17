@@ -375,7 +375,7 @@ impl Workspace {
                         .timer(Duration::from_millis(1200))
                         .await;
                     view.update_in(cx, |view, window, cx| {
-                        view.demo_ask(start, end, question, submit, window, cx)
+                        view.demo_ask(start, end, question, submit, window, cx);
                     })
                     .ok();
                 })
@@ -523,8 +523,7 @@ impl Workspace {
         let line = std::fs::read_to_string(root.join(&anchor.path))
             .ok()
             .and_then(|text| resolve_anchor(&anchor, &PreparedText::new(&text)))
-            .map(|at| at.start_line)
-            .unwrap_or(anchor.start_line);
+            .map_or(anchor.start_line, |at| at.start_line);
         self.open_file(&anchor.path, Some(line), false, window, cx);
     }
 
@@ -535,7 +534,7 @@ impl Workspace {
         let target = {
             let r = review.read(cx);
             let Some(w) = r.walkthrough() else { return };
-            let current = r.current_index().map(|c| c as isize).unwrap_or(-1);
+            let current = r.current_index().map_or(-1, |c| c as isize);
             StepRef {
                 walkthrough_id: w.id.clone(),
                 index: (current + delta).clamp(0, w.steps.len() as isize - 1) as usize,
@@ -588,10 +587,7 @@ impl Workspace {
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
-        let title = review
-            .walkthrough()
-            .map(|w| w.title.clone())
-            .unwrap_or(repo);
+        let title = review.walkthrough().map_or(repo, |w| w.title.clone());
         let head = review.head_label.clone().unwrap_or_else(|| "HEAD".into());
         let base = match &review.base {
             Some(b) if b.label.starts_with("walkthrough base") => {
@@ -623,9 +619,7 @@ impl Workspace {
         if let Some(w) = review.walkthrough() {
             let total = w.steps.len();
             let current = review.current_index();
-            let progress = current
-                .map(|c| (c + 1) as f32 / total.max(1) as f32)
-                .unwrap_or(0.);
+            let progress = current.map_or(0., |c| (c + 1) as f32 / total.max(1) as f32);
             let last = current.is_some_and(|c| c + 1 >= total);
             bar = bar
                 .child(
@@ -974,7 +968,7 @@ impl Render for Workspace {
             .size_full()
             .bg(t.chrome)
             .text_color(t.text)
-            .font_family(t.ui_font.clone())
+            .font_family(t.ui_font)
             .text_size(px(14.))
             .track_focus(&self.focus)
             .key_context("Workspace")
@@ -982,11 +976,9 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &PreviousStep, window, cx| this.step_by(-1, window, cx)),
             )
-            .on_action(
-                cx.listener(|this, _: &ToggleReviewPanel, window, cx| {
-                    this.toggle_panel(window, cx)
-                }),
-            )
+            .on_action(cx.listener(|this, _: &ToggleReviewPanel, window, cx| {
+                this.toggle_panel(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &Open, window, cx| this.prompt_open(window, cx)))
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())
@@ -1015,13 +1007,13 @@ impl Render for Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
-                this.toggle_command_palette(window, cx)
+                this.toggle_command_palette(window, cx);
             }))
             .on_action(
                 cx.listener(|this, _: &CloseTab, window, cx| match this.pane().active {
                     // A pinned tab stays: unpin it first, or close it from its menu.
                     Some(ix) if this.pane().tabs[ix].pinned => {
-                        this.say("This tab is pinned".into(), cx)
+                        this.say("This tab is pinned".into(), cx);
                     }
                     Some(ix) => this.close_tab(this.pane, ix, window, cx),
                     None => window.remove_window(),

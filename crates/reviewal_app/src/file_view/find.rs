@@ -140,8 +140,7 @@ impl FileView {
         find.invalid = found.is_err();
         find.matches = found.unwrap_or_default();
         find.active = line
-            .map(|line| find.matches.partition_point(|(l, _)| *l < line))
-            .unwrap_or(0)
+            .map_or(0, |line| find.matches.partition_point(|(l, _)| *l < line))
             .min(find.matches.len().saturating_sub(1));
     }
 

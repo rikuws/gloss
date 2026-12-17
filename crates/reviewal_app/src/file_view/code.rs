@@ -235,7 +235,7 @@ impl FileView {
                         },
                         places: found,
                     },
-                })
+                });
             })
             .ok();
         }));

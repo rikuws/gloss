@@ -95,7 +95,7 @@ fn registry() -> Option<&'static Registry> {
 fn language_for(registry: &Registry, path: &str) -> Option<String> {
     let file = path.rsplit('/').next().unwrap_or(path);
     let lower = file.to_ascii_lowercase();
-    let ext = lower.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    let ext = lower.rsplit_once('.').map_or("", |(_, e)| e);
     let alias = match ext {
         "tsx" | "mts" | "cts" => Some(if ext == "tsx" { "tsx" } else { "typescript" }),
         "jsx" | "mjs" | "cjs" => Some(if ext == "jsx" { "jsx" } else { "javascript" }),
@@ -159,7 +159,7 @@ pub fn highlight(path: &str, text: &str, dark: bool) -> Vec<LineColors> {
                 if let Some(color) = parse_hex(&style.foreground.as_hex()) {
                     match colors.last_mut() {
                         Some((range, last)) if *last == color && range.end == at => {
-                            range.end = at + len
+                            range.end = at + len;
                         }
                         _ => colors.push((at..at + len, color)),
                     }

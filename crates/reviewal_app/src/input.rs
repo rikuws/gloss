@@ -104,7 +104,7 @@ impl TextInput {
             return 0;
         }
         match self.layout.as_ref().map(|l| l.index_for_position(position)) {
-            Some(Ok(at)) | Some(Err(at)) => self.model.floor(at),
+            Some(Ok(at) | Err(at)) => self.model.floor(at),
             None => self.model.text().len(),
         }
     }

@@ -202,7 +202,7 @@ pub fn parse(text: &str) -> Settings {
         match map.get(key) {
             None | Some(Value::Null) => {}
             Some(Value::String(family)) if !family.trim().is_empty() => {
-                *slot = family.trim().to_string()
+                *slot = family.trim().to_string();
             }
             Some(_) => bad(key, "a font name"),
         }
@@ -211,7 +211,7 @@ pub fn parse(text: &str) -> Settings {
         None | Some(Value::Null) => {}
         Some(size) => match size.as_f64().filter(|s| s.is_finite()) {
             Some(size) => {
-                settings.buffer_font_size = (size as f32).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)
+                settings.buffer_font_size = (size as f32).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
             }
             None => bad("buffer_font_size", "a number"),
         },
@@ -220,7 +220,7 @@ pub fn parse(text: &str) -> Settings {
         None | Some(Value::Null) => {}
         // A name Ask would not recognise is a typo to point out, not a preference to ignore.
         Some(Value::String(agent)) if crate::ask::AgentKind::of_actor(agent).is_some() => {
-            settings.agent = Some(agent.trim().to_string())
+            settings.agent = Some(agent.trim().to_string());
         }
         Some(_) => bad("agent", "\"claude-code\", \"copilot-cli\" or \"codex\""),
     }
@@ -239,7 +239,7 @@ pub fn parse(text: &str) -> Settings {
                 Some(width) => match width.as_f64().filter(|w| w.is_finite()) {
                     Some(width) => {
                         settings.panel_width =
-                            (width as f32).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH)
+                            (width as f32).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
                     }
                     None => bad("review_panel.default_width", "a number"),
                 },

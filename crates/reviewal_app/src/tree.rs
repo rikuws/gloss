@@ -129,8 +129,8 @@ fn walk(
             status: change.map(|c| c.0),
             notes: notes.get(&path).copied().unwrap_or(0),
             dirty: false,
-            added: change.map(|c| c.1).unwrap_or(0),
-            removed: change.map(|c| c.2).unwrap_or(0),
+            added: change.map_or(0, |c| c.1),
+            removed: change.map_or(0, |c| c.2),
             path,
         });
     }

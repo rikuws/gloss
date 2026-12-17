@@ -193,8 +193,8 @@ impl Theme {
     /// then the system appearance. Fonts and the code size come from the settings.
     pub fn resolve(appearance: WindowAppearance, settings: &Settings) -> Self {
         let forced = match std::env::var("REVIEWAL_THEME").ok().as_deref() {
-            Some("day") | Some("light") => ThemeMode::Day,
-            Some("night") | Some("dark") => ThemeMode::Night,
+            Some("day" | "light") => ThemeMode::Day,
+            Some("night" | "dark") => ThemeMode::Night,
             _ => settings.theme,
         };
         let mut theme = match forced {

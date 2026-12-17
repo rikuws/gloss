@@ -364,7 +364,7 @@ impl SearchView {
                                     cx.emit(SearchEvent::Open {
                                         path: path.clone(),
                                         line,
-                                    })
+                                    });
                                 }),
                             )
                             .into_any_element()
