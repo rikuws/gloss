@@ -38,13 +38,15 @@ mod cards;
 mod find;
 mod menu;
 mod scrollbar;
+mod selection;
 mod word_diff;
 
 use find::FindBar;
+use selection::{Pos, Selection};
 
-/// Advance of one Geist Mono character at the code size.
 /// Advance of one Geist Mono character, in ems.
 const CHAR_WIDTH_EM: f32 = 0.6;
+const TAB_WIDTH: usize = 4;
 const CARD_MAX_WIDTH: f32 = 720.;
 const LONG_REPLY_LINES: usize = 12;
 
@@ -53,8 +55,25 @@ actions!(
     [
         MoveUp,
         MoveDown,
+        MoveLeft,
+        MoveRight,
+        MoveWordLeft,
+        MoveWordRight,
+        MoveToLineStart,
+        MoveToLineEnd,
+        MoveToStart,
+        MoveToEnd,
         SelectUp,
         SelectDown,
+        SelectLeft,
+        SelectRight,
+        SelectWordLeft,
+        SelectWordRight,
+        SelectToLineStart,
+        SelectToLineEnd,
+        SelectToStart,
+        SelectToEnd,
+        SelectAll,
         Copy,
         /// Find in this file.
         Find,
@@ -87,6 +106,21 @@ struct Doc {
     /// The same for the lines that replaced them, by 0-based line.
     word_added: HashMap<usize, Vec<std::ops::Range<usize>>>,
     exists: bool,
+}
+
+/// Where a key moves the cursor.
+#[derive(Clone, Copy)]
+enum Motion {
+    Left,
+    Right,
+    WordLeft,
+    WordRight,
+    LineStart,
+    LineEnd,
+    Up,
+    Down,
+    Start,
+    End,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -179,9 +213,13 @@ pub struct FileView {
     metrics: (f32, f32, bool),
     /// How far the code is scrolled sideways, in pixels (always 0 with soft wrap).
     scroll_x: f32,
-    /// (anchor, head) as 1-based line numbers; the head is the cursor line.
-    selection: Option<(u32, u32)>,
+    /// The cursor and what is selected, by character.
+    selection: Option<Selection>,
+    /// The character column Up and Down try to keep.
+    goal_column: Option<usize>,
     dragging: bool,
+    /// Whether the view had the focus when it was last drawn (the cursor shows only then).
+    focused: bool,
     composer: Option<Composer>,
     /// Long replies the reviewer expanded ("<thread>:<index>").
     expanded_replies: HashSet<String>,
@@ -215,7 +253,7 @@ fn expand_tabs(line: &str) -> String {
     let mut column = 0usize;
     for ch in line.chars() {
         if ch == '\t' {
-            let width = 4 - column % 4;
+            let width = TAB_WIDTH - column % TAB_WIDTH;
             out.extend(std::iter::repeat_n(' ', width));
             column += width;
         } else {
@@ -224,6 +262,19 @@ fn expand_tabs(line: &str) -> String {
         }
     }
     out
+}
+
+/// A handler that moves the cursor (or, with `extend`, the selection's end) on action `A`.
+fn moves<A: gpui::Action>(
+    motion: Motion,
+    extend: bool,
+    cx: &Context<FileView>,
+) -> impl Fn(&A, &mut Window, &mut App) + 'static + use<A> {
+    let view = cx.weak_entity();
+    move |_: &A, _, cx| {
+        view.update(cx, |this, cx| this.move_cursor(motion, extend, cx))
+            .ok();
+    }
 }
 
 /// The lead of a long answer: whole paragraphs up to ~420 characters (at least the first one).
@@ -410,6 +461,8 @@ impl FileView {
             ),
             scroll_x: 0.,
             selection: None,
+            goal_column: None,
+            focused: false,
             dragging: false,
             composer: None,
             expanded_replies: HashSet::new(),
@@ -451,8 +504,10 @@ impl FileView {
                 .await;
             this.update(cx, |this, cx| {
                 // A file that shrank must not leave the cursor past its end.
-                let last = (doc.lines.len() as u32).max(1);
-                this.selection = this.selection.map(|(a, b)| (a.min(last), b.min(last)));
+                this.selection = this.selection.map(|s| Selection {
+                    anchor: selection::clamp(s.anchor, &doc.lines),
+                    head: selection::clamp(s.head, &doc.lines),
+                });
                 this.doc = Some(doc);
                 this.loading = None;
                 this.blame_generation = None;
@@ -514,7 +569,7 @@ impl FileView {
             self.pending_reveal = Some(line);
             return;
         }
-        self.selection = Some((line, line));
+        self.set_cursor(Pos::new(line, 0));
         if let Some(ix) = self.rows.iter().position(|r| *r == Row::Line(line)) {
             // Leave a few code lines above for context, but never a whole card.
             let mut top = ix;
@@ -536,7 +591,30 @@ impl FileView {
 
     /// Selected lines (1-based, inclusive), or the cursor line.
     pub fn selected_lines(&self) -> Option<(u32, u32)> {
-        self.selection.map(|(a, b)| (a.min(b), a.max(b)))
+        self.selection.map(|s| s.lines())
+    }
+
+    fn cursor_line(&self) -> Option<u32> {
+        self.selection.map(|s| s.head.line)
+    }
+
+    fn set_cursor(&mut self, pos: Pos) {
+        self.selection = Some(Selection::caret(pos));
+        self.goal_column = None;
+    }
+
+    /// Select whole lines (1-based, inclusive), cursor at the end of the last one.
+    fn select_lines(&mut self, start: u32, end: u32) {
+        let len = self
+            .doc
+            .as_ref()
+            .and_then(|d| d.lines.get((end as usize).saturating_sub(1)))
+            .map_or(0, String::len);
+        self.selection = Some(Selection {
+            anchor: Pos::new(start, 0),
+            head: Pos::new(end, len),
+        });
+        self.goal_column = None;
     }
 
     fn line_count(&self) -> u32 {
@@ -786,51 +864,127 @@ impl FileView {
 
     // ------------------------------------------------------------------ cursor and selection
 
-    fn move_cursor(&mut self, delta: i32, extend: bool, cx: &mut Context<Self>) {
-        let count = self.line_count();
-        if count == 0 {
+    fn move_cursor(&mut self, motion: Motion, extend: bool, cx: &mut Context<Self>) {
+        let Some(doc) = &self.doc else { return };
+        let lines = &doc.lines;
+        if lines.is_empty() {
             return;
         }
-        let (anchor, head) = self.selection.unwrap_or((1, 1));
-        let head = (head as i32 + delta).clamp(1, count as i32) as u32;
-        self.selection = Some((if extend { anchor } else { head }, head));
-        if let Some(ix) = self.rows.iter().position(|r| *r == Row::Line(head)) {
-            self.list.scroll_to_reveal_item(ix);
-        }
+        let current = self.selection.unwrap_or(Selection::caret(Pos::new(1, 0)));
+        let from = current.head;
+        let vertical = matches!(motion, Motion::Up | Motion::Down);
+        let goal = self
+            .goal_column
+            .filter(|_| vertical)
+            .unwrap_or_else(|| selection::column(from, lines));
+        let head = match motion {
+            // Without Shift, Left and Right first let go of a selection, at its near edge.
+            Motion::Left if !extend && !current.is_empty() => current.start(),
+            Motion::Right if !extend && !current.is_empty() => current.end(),
+            Motion::Left => selection::left(from, lines),
+            Motion::Right => selection::right(from, lines),
+            Motion::WordLeft => selection::word_left(from, lines),
+            Motion::WordRight => selection::word_right(from, lines),
+            Motion::LineStart => selection::line_start(from, lines),
+            Motion::LineEnd => selection::line_end(from, lines),
+            Motion::Up => selection::vertical(from, -1, goal, lines),
+            Motion::Down => selection::vertical(from, 1, goal, lines),
+            Motion::Start => Pos::new(1, 0),
+            Motion::End => selection::vertical(from, i32::MAX, 0, lines),
+        };
+        self.goal_column = vertical.then_some(goal);
+        self.selection = Some(Selection {
+            anchor: if extend { current.anchor } else { head },
+            head,
+        });
+        self.reveal_cursor();
         cx.notify();
     }
 
+    fn select_all(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = &self.doc else { return };
+        let last = (doc.lines.len() as u32).max(1);
+        self.select_lines(1, last);
+        cx.notify();
+    }
+
+    /// Keep the cursor's row in view (the list scrolls only if it has to).
+    fn reveal_cursor(&mut self) {
+        let Some(line) = self.cursor_line() else {
+            return;
+        };
+        if let Some(ix) = self.rows.iter().position(|r| *r == Row::Line(line)) {
+            self.list.scroll_to_reveal_item(ix);
+        }
+    }
+
     fn copy(&mut self, cx: &mut Context<Self>) {
-        let (Some((start, end)), Some(doc)) = (self.selected_lines(), &self.doc) else {
+        let (Some(selection), Some(doc)) = (&self.selection, &self.doc) else {
             return;
         };
         // The file's own text (tabs intact), without the carriage returns of CRLF files.
-        let original: Vec<&str> = doc.text.split('\n').collect();
-        let text: Vec<&str> = (start..=end)
-            .filter_map(|n| original.get((n as usize).checked_sub(1)?).copied())
+        let original: Vec<&str> = doc
+            .text
+            .split('\n')
             .map(|line| line.trim_end_matches('\r'))
             .collect();
-        cx.write_to_clipboard(ClipboardItem::new_string(text.join("\n")));
+        let text = selection::text(selection, &original, TAB_WIDTH);
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+
+    /// The position in line `line` under the pointer, from the line's laid-out text.
+    fn position_at(&self, line: u32, layout: &gpui::TextLayout, at: Point<Pixels>) -> Pos {
+        let col = match layout.index_for_position(at) {
+            Ok(col) | Err(col) => col,
+        };
+        match &self.doc {
+            Some(doc) => selection::clamp(Pos::new(line, col), &doc.lines),
+            None => Pos::new(line, 0),
+        }
     }
 
     fn line_mouse_down(
         &mut self,
-        line: u32,
+        pos: Pos,
         event: &MouseDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus);
-        let anchor = match self.selection {
-            Some((anchor, _)) if event.modifiers.shift => anchor,
-            _ => line,
-        };
-        self.selection = Some((anchor, line));
-        self.dragging = true;
+        let Some(doc) = &self.doc else { return };
+        let text = doc
+            .lines
+            .get((pos.line as usize).saturating_sub(1))
+            .map_or("", String::as_str);
+        self.goal_column = None;
+        self.selection = Some(match (event.click_count, self.selection) {
+            // A double click takes the word, a triple click the line with its line end.
+            (2, _) => {
+                let word = selection::word_at(text, pos.col);
+                Selection {
+                    anchor: Pos::new(pos.line, word.start),
+                    head: Pos::new(pos.line, word.end),
+                }
+            }
+            (3.., _) => Selection {
+                anchor: Pos::new(pos.line, 0),
+                head: if (pos.line as usize) < doc.lines.len() {
+                    Pos::new(pos.line + 1, 0)
+                } else {
+                    Pos::new(pos.line, text.len())
+                },
+            },
+            (_, Some(current)) if event.modifiers.shift => Selection {
+                anchor: current.anchor,
+                head: pos,
+            },
+            _ => Selection::caret(pos),
+        });
+        self.dragging = event.click_count == 1;
         cx.notify();
     }
 
-    fn line_mouse_move(&mut self, line: u32, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+    fn line_mouse_move(&mut self, pos: Pos, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         if !self.dragging {
             return;
         }
@@ -838,9 +992,12 @@ impl FileView {
             self.dragging = false;
             return;
         }
-        if let Some((anchor, head)) = self.selection {
-            if head != line {
-                self.selection = Some((anchor, line));
+        if let Some(current) = self.selection {
+            if current.head != pos {
+                self.selection = Some(Selection {
+                    anchor: current.anchor,
+                    head: pos,
+                });
                 cx.notify();
             }
         }
@@ -879,29 +1036,43 @@ impl FileView {
     /// The code beside the gutter. Unwrapped, it is clipped to the view and shifted by the
     /// sideways scroll; `after` (the blame hint) follows the text. Wrapped, it takes the width
     /// there is.
-    fn code_cell(&self, text: gpui::StyledText, after: Option<gpui::Div>) -> gpui::Div {
+    fn code_cell(
+        &self,
+        text: gpui::StyledText,
+        after: Option<gpui::Div>,
+        over: Option<AnyElement>,
+    ) -> gpui::Div {
         if self.metrics.2 {
             return div()
+                .relative()
                 .flex_1()
                 .min_w_0()
                 .pl(px(10.))
                 .child(text)
-                .children(after);
+                .children(after)
+                .children(over);
         }
-        div().flex_1().min_w_0().h_full().overflow_hidden().child(
-            h_flex()
-                .h_full()
-                .flex_none()
-                .ml(px(-self.scroll_x))
-                .child(
-                    div()
-                        .pl(px(10.))
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .child(text),
-                )
-                .children(after),
-        )
+        div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_hidden()
+            .child(
+                h_flex()
+                    .h_full()
+                    .flex_none()
+                    .ml(px(-self.scroll_x))
+                    .child(
+                        div()
+                            .pl(px(10.))
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .child(text),
+                    )
+                    .children(after),
+            )
+            .children(over)
     }
 
     /// The furthest the code can scroll sideways: the widest line just fits, with a margin.
@@ -980,20 +1151,22 @@ impl FileView {
         let empty = LineColors::new();
         let colors = doc.colors.get(ix).unwrap_or(&empty);
         let added = doc.added.get(ix).copied().unwrap_or(false);
-        let selected = self.selected_lines().is_some_and(|(a, b)| a <= n && n <= b);
-        let is_cursor = self.selection.is_some_and(|(_, head)| head == n);
-        let multi = self.selected_lines().is_some_and(|(a, b)| a != b);
-        // Never hide the diff: selection is laid over the added tint, not instead of it.
-        let mut bg = if added {
+        let is_cursor = self.cursor_line() == Some(n);
+        let caret = self
+            .selection
+            .filter(|s| is_cursor && self.focused && s.head.col <= text.len())
+            .map(|s| s.head.col);
+        let selected = self.selection.and_then(|s| s.on_line(n, text.len()));
+        // Never hide the diff: the current line's tint gives way to the added tint, and the
+        // selection is laid under the characters it covers.
+        let bg = if added {
             blend(t.added.opacity(0.13), t.editor)
+        } else if is_cursor && self.selection.is_some_and(|s| s.is_empty()) {
+            t.active_line
         } else {
             t.editor
         };
-        if selected && multi {
-            bg = blend(t.players[0].opacity(0.16), bg);
-        } else if is_cursor && !added {
-            bg = t.active_line;
-        }
+        let selection_color = t.players[0].opacity(0.28);
         let ribbon = self
             .ribbons
             .get(ix)
@@ -1013,7 +1186,20 @@ impl FileView {
             .flatten()
             .map(|r| (r.clone(), t.added.opacity(0.32)))
             .collect();
-        let marks = word_diff::overlay(changed, found);
+        let chosen = selected
+            .iter()
+            .filter(|(range, _)| !range.is_empty())
+            .map(|(range, _)| (range.clone(), selection_color))
+            .collect();
+        let marks = word_diff::overlay(word_diff::overlay(changed, chosen), found);
+        // A selection that runs on past the line's end shows it took the line break too.
+        let line_break = selected.is_some_and(|(_, onward)| onward).then(|| {
+            div()
+                .flex_none()
+                .w(px(t.code_size * 0.5))
+                .h_full()
+                .bg(selection_color)
+        });
         let blame = is_cursor
             .then(|| self.blame.get(ix).cloned().flatten())
             .flatten()
@@ -1033,27 +1219,64 @@ impl FileView {
                         .text_color(t.muted),
                 )
         });
+        let styled = code_line_marked(text, colors, &marks, t);
+        // The laid-out text answers "which character is under the pointer" and "where does
+        // the cursor go", whatever the font, the sideways scroll or the wrapping.
+        let layout = styled.layout().clone();
+        let caret = caret.map(|col| {
+            let (layout, color, height) = (layout.clone(), t.players[0], t.code_line_height);
+            canvas(
+                |_, _, _| (),
+                move |_, _, window, _| {
+                    if let Some(at) = layout.position_for_index(col) {
+                        let size = gpui::size(px(2.), px(height));
+                        window.paint_quad(gpui::fill(gpui::Bounds::new(at, size), color));
+                    }
+                },
+            )
+            .absolute()
+            .size_full()
+            .into_any_element()
+        });
+        let after = match (line_break, blame) {
+            // Wrapped, the hint sits on a line of its own and the break is not drawn.
+            (_, blame) if self.metrics.2 => blame,
+            (None, blame) => blame,
+            (line_break, blame) => Some(
+                h_flex()
+                    .h_full()
+                    .flex_none()
+                    .children(line_break)
+                    .children(blame),
+            ),
+        };
+        let (down, moved, menu) = (layout.clone(), layout.clone(), layout);
         self.code_row(t)
             .id(("line", n as usize))
             .bg(bg)
             .child(self.gutter(Some(n), ribbon, added.then_some(t.added), is_cursor, t))
-            .child(self.code_cell(code_line_marked(text, colors, &marks, t), blame))
+            .child(self.code_cell(styled, after, caret))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, event, window, cx| {
-                    this.line_mouse_down(n, event, window, cx)
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    let pos = this.position_at(n, &down, event.position);
+                    this.line_mouse_down(pos, event, window, cx)
                 }),
             )
-            .on_mouse_move(
-                cx.listener(move |this, event, _, cx| this.line_mouse_move(n, event, cx)),
-            )
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                if this.dragging {
+                    let pos = this.position_at(n, &moved, event.position);
+                    this.line_mouse_move(pos, event, cx)
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus);
                     // Right-clicking outside the selection moves the cursor there first.
                     if !this.selected_lines().is_some_and(|(a, b)| a <= n && n <= b) {
-                        this.selection = Some((n, n));
+                        let pos = this.position_at(n, &menu, event.position);
+                        this.set_cursor(pos);
                     }
                     this.menu = Some(event.position);
                     cx.notify();
@@ -1086,7 +1309,7 @@ impl FileView {
         self.code_row(t)
             .bg(blend(t.deleted.opacity(0.13), t.editor))
             .child(self.gutter(None, None, Some(t.deleted), false, t))
-            .child(self.code_cell(code_line_marked(&text, colors, &marks, t), None))
+            .child(self.code_cell(code_line_marked(&text, colors, &marks, t), None, None))
             .into_any_element()
     }
 
@@ -1139,16 +1362,34 @@ impl Render for FileView {
             // The scrollbar reads what the list measured: draw once more after it has.
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
+        self.focused = self.focus.is_focused(window);
         let shell = v_flex()
             .size_full()
             .bg(t.editor)
             .text_color(t.text)
             .track_focus(&self.focus)
             .key_context("FileView")
-            .on_action(cx.listener(|this, _: &MoveUp, _, cx| this.move_cursor(-1, false, cx)))
-            .on_action(cx.listener(|this, _: &MoveDown, _, cx| this.move_cursor(1, false, cx)))
-            .on_action(cx.listener(|this, _: &SelectUp, _, cx| this.move_cursor(-1, true, cx)))
-            .on_action(cx.listener(|this, _: &SelectDown, _, cx| this.move_cursor(1, true, cx)))
+            .on_action(moves::<MoveUp>(Motion::Up, false, cx))
+            .on_action(moves::<MoveDown>(Motion::Down, false, cx))
+            .on_action(moves::<MoveLeft>(Motion::Left, false, cx))
+            .on_action(moves::<MoveRight>(Motion::Right, false, cx))
+            .on_action(moves::<MoveWordLeft>(Motion::WordLeft, false, cx))
+            .on_action(moves::<MoveWordRight>(Motion::WordRight, false, cx))
+            .on_action(moves::<MoveToLineStart>(Motion::LineStart, false, cx))
+            .on_action(moves::<MoveToLineEnd>(Motion::LineEnd, false, cx))
+            .on_action(moves::<MoveToStart>(Motion::Start, false, cx))
+            .on_action(moves::<MoveToEnd>(Motion::End, false, cx))
+            .on_action(moves::<SelectUp>(Motion::Up, true, cx))
+            .on_action(moves::<SelectDown>(Motion::Down, true, cx))
+            .on_action(moves::<SelectLeft>(Motion::Left, true, cx))
+            .on_action(moves::<SelectRight>(Motion::Right, true, cx))
+            .on_action(moves::<SelectWordLeft>(Motion::WordLeft, true, cx))
+            .on_action(moves::<SelectWordRight>(Motion::WordRight, true, cx))
+            .on_action(moves::<SelectToLineStart>(Motion::LineStart, true, cx))
+            .on_action(moves::<SelectToLineEnd>(Motion::LineEnd, true, cx))
+            .on_action(moves::<SelectToStart>(Motion::Start, true, cx))
+            .on_action(moves::<SelectToEnd>(Motion::End, true, cx))
+            .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.select_all(cx)))
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
             .on_action(cx.listener(|this, _: &Find, window, cx| this.open_find(window, cx)))
             .on_action(cx.listener(|this, _: &CopyPath, _, cx| this.copy_path(cx)))

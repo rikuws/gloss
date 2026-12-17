@@ -107,7 +107,7 @@ impl FileView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.selection = Some((start, end));
+        self.select_lines(start, end);
         self.open_composer(
             AskSeed {
                 path: self.path.clone(),
@@ -148,7 +148,7 @@ impl FileView {
 
     /// Resolve the open note whose range covers the cursor line.
     pub fn resolve_at_cursor(&mut self, cx: &mut Context<Self>) {
-        let Some((_, line)) = self.selection else {
+        let Some(line) = self.cursor_line() else {
             return;
         };
         let hit = self

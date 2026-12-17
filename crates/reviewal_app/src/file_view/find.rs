@@ -106,6 +106,8 @@ impl FileView {
     }
 
     pub(super) fn update_find(&mut self, cx: &mut Context<Self>) {
+        // Start at the first match at or after the cursor line.
+        let from = self.cursor_line().unwrap_or(1);
         let (Some(find), Some(doc)) = (self.find.as_mut(), self.doc.as_ref()) else {
             return;
         };
@@ -113,8 +115,6 @@ impl FileView {
         let found = find_matches(&doc.lines, &query, find.options);
         find.invalid = found.is_err();
         find.matches = found.unwrap_or_default();
-        // Start at the first match at or after the cursor line.
-        let from = self.selection.map(|(_, head)| head).unwrap_or(1);
         find.active = find
             .matches
             .iter()
@@ -152,13 +152,18 @@ impl FileView {
     }
 
     pub(super) fn show_active_match(&mut self, cx: &mut Context<Self>) {
-        let line = self
+        let found = self
             .find
             .as_ref()
             .and_then(|f| f.matches.get(f.active))
-            .map(|(line, _)| *line);
-        if let Some(line) = line {
-            self.selection = Some((line, line));
+            .cloned();
+        if let Some((line, range)) = found {
+            // The match becomes the selection, so Escape leaves the cursor on it.
+            self.selection = Some(super::Selection {
+                anchor: super::Pos::new(line, range.start),
+                head: super::Pos::new(line, range.end),
+            });
+            self.goal_column = None;
             if let Some(ix) = self.rows.iter().position(|r| *r == Row::Line(line)) {
                 self.list.scroll_to_reveal_item(ix);
             }
