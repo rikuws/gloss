@@ -33,6 +33,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod code;
+mod panes;
+
+use panes::Pane;
 
 actions!(
     reviewal,
@@ -50,6 +53,12 @@ actions!(
         /// Open a folder to review.
         Open,
         CloseTab,
+        /// Show the open file in a second pane to the right.
+        SplitRight,
+        /// Move to the pane on the right, around to the first.
+        NextPane,
+        /// Move to the pane on the left, around to the last.
+        PreviousPane,
         NextTab,
         PreviousTab,
         /// Go to a file by name.
@@ -162,6 +171,13 @@ fn commands() -> Vec<(&'static str, String, Box<dyn Action>)> {
         command("workspace: open folder", key("O"), Box::new(Open)),
         command("pane: close tab", key("W"), Box::new(CloseTab)),
         command("pane: next tab", plain("Ctrl-Tab"), Box::new(NextTab)),
+        command("pane: split right", key("\\"), Box::new(SplitRight)),
+        command("pane: activate next pane", plain(""), Box::new(NextPane)),
+        command(
+            "pane: activate previous pane",
+            plain(""),
+            Box::new(PreviousPane),
+        ),
         command(
             "pane: previous tab",
             plain("Ctrl-Shift-Tab"),
@@ -181,19 +197,13 @@ fn same_path(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
-struct Tab {
-    path: String,
-    view: Entity<FileView>,
-    /// Opened by a single click in the tree: the next such open reuses this tab.
-    preview: bool,
-    _subscription: Subscription,
-}
-
 pub struct Workspace {
     review: Option<Entity<RepoReview>>,
     panel: Option<Entity<ReviewPanel>>,
-    tabs: Vec<Tab>,
-    active: Option<usize>,
+    /// Side by side, left to right; never empty.
+    panes: Vec<Pane>,
+    /// The pane that keys and newly opened files go to.
+    pane: usize,
     panel_open: bool,
     panel_width: f32,
     /// The settings default the width was last taken from, to follow an edit of the file.
@@ -227,8 +237,8 @@ impl Workspace {
         let mut this = Self {
             review: None,
             panel: None,
-            tabs: Vec::new(),
-            active: None,
+            panes: vec![Pane::default()],
+            pane: 0,
             panel_open: true,
             // Read once per window, at start: a small file next to the app's other state.
             panel_width: crate::state::panel_width().unwrap_or(settings(cx).panel_width),
@@ -326,8 +336,8 @@ impl Workspace {
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
         window.set_window_title(&name);
-        self.tabs.clear();
-        self.active = None;
+        self.panes = vec![Pane::default()];
+        self.pane = 0;
         self.review = Some(review.clone());
         self.panel = Some(panel);
 
@@ -542,97 +552,6 @@ impl Workspace {
     }
 
     /// Open `path` (repo-relative) in a tab and, when given, put `line` in view.
-    fn open_file(
-        &mut self,
-        path: &str,
-        line: Option<u32>,
-        preview: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<FileView> {
-        let ix = match self.tabs.iter().position(|t| t.path == path) {
-            Some(ix) => {
-                if !preview {
-                    self.tabs[ix].preview = false;
-                }
-                ix
-            }
-            None => {
-                let review = self
-                    .review
-                    .clone()
-                    .expect("a file is only opened inside a repository");
-                let view = cx.new(|cx| FileView::new(review, path.to_string(), cx));
-                let subscription = cx.subscribe_in(
-                    &view,
-                    window,
-                    |this, _, event: &FileViewEvent, window, cx| {
-                        this.file_view_event(event, window, cx)
-                    },
-                );
-                let tab = Tab {
-                    path: path.to_string(),
-                    view,
-                    preview,
-                    _subscription: subscription,
-                };
-                match self.tabs.iter().position(|t| t.preview).filter(|_| preview) {
-                    Some(ix) => {
-                        self.tabs[ix] = tab;
-                        ix
-                    }
-                    None => {
-                        self.tabs.push(tab);
-                        self.tabs.len() - 1
-                    }
-                }
-            }
-        };
-        self.active = Some(ix);
-        let view = self.tabs[ix].view.clone();
-        if let Some(line) = line {
-            view.update(cx, |view, _| view.reveal_line(line));
-        }
-        window.focus(&view.focus_handle(cx));
-        cx.notify();
-        view
-    }
-
-    fn close_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if ix >= self.tabs.len() {
-            return;
-        }
-        self.tabs.remove(ix);
-        self.active = match self.active {
-            _ if self.tabs.is_empty() => None,
-            Some(active) if active > ix || active >= self.tabs.len() => {
-                Some(active.saturating_sub(1))
-            }
-            other => other,
-        };
-        match self.active {
-            Some(active) => window.focus(&self.tabs[active].view.focus_handle(cx)),
-            None => window.focus(&self.focus),
-        }
-        cx.notify();
-    }
-
-    fn cycle_tab(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(active), n) = (self.active, self.tabs.len() as isize) else {
-            return;
-        };
-        let next = (active as isize + delta).rem_euclid(n) as usize;
-        self.active = Some(next);
-        window.focus(&self.tabs[next].view.focus_handle(cx));
-        cx.notify();
-    }
-
-    fn active_view(&self) -> Option<Entity<FileView>> {
-        self.active
-            .and_then(|ix| self.tabs.get(ix))
-            .map(|t| t.view.clone())
-    }
-
     /// Make `step` current, open its file and put its lines in view.
     pub fn navigate_to_step(&mut self, step: StepRef, window: &mut Window, cx: &mut Context<Self>) {
         let Some(review) = self.review.clone() else {
@@ -808,109 +727,13 @@ impl Workspace {
         bar
     }
 
-    fn render_tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx).clone();
-        let mut bar = h_flex()
-            .h(px(TAB_BAR_HEIGHT))
-            .w_full()
-            .flex_none()
-            .bg(t.chrome);
-        for (ix, tab) in self.tabs.iter().enumerate() {
-            let active = self.active == Some(ix);
-            let name = tab.path.rsplit('/').next().unwrap_or(&tab.path).to_string();
-            let path = tab.path.clone();
-            let hover = t.hover;
-            let drop_bg = t.selected;
-            let drag_name = SharedString::from(name.clone());
-            bar = bar.child(
-                h_flex()
-                    .id(("tab", ix))
-                    .group("tab")
-                    .h_full()
-                    .flex_none()
-                    .gap(px(6.))
-                    .pl(px(12.))
-                    .pr(px(6.))
-                    .cursor_pointer()
-                    .border_r_1()
-                    .border_color(t.border_variant)
-                    .when(active, |d| d.bg(t.tab_active))
-                    .when(!active, |d| d.border_b_1())
-                    .child(icon(crate::file_icon::file_icon(&name), 14., t.muted))
-                    .child(
-                        label(name)
-                            .text_color(if active { t.text } else { t.muted })
-                            .when(tab.preview, |d| d.italic()),
-                    )
-                    .child(
-                        div()
-                            .id(("tab-close", ix))
-                            .size(px(18.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(4.))
-                            .invisible()
-                            .group_hover("tab", |d| d.visible())
-                            .hover(move |d| d.bg(hover))
-                            .child(icon(Icon::X, 12., t.muted))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.close_tab(ix, window, cx);
-                            })),
-                    )
-                    .tooltip(move |_, cx| tooltip(path.clone(), cx))
-                    .on_drag(
-                        DraggedTab {
-                            ix,
-                            name: drag_name,
-                        },
-                        |tab, _, _, cx| cx.new(|_| tab.clone()),
-                    )
-                    .drag_over::<DraggedTab>(move |d, _, _, _| d.bg(drop_bg))
-                    .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
-                        this.move_tab(dragged.ix, ix, cx);
-                    }))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.active = Some(ix);
-                        if let Some(tab) = this.tabs.get(ix) {
-                            window.focus(&tab.view.focus_handle(cx));
-                        }
-                        cx.notify();
-                    })),
-            );
-        }
-        let last = self.tabs.len();
-        let drop_bg = t.selected;
-        bar.child(
-            div()
-                .flex_1()
-                .h_full()
-                .border_b_1()
-                .border_color(t.border_variant)
-                .drag_over::<DraggedTab>(move |d, _, _, _| d.bg(drop_bg))
-                .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
-                    this.move_tab(dragged.ix, last, cx);
-                })),
-        )
-    }
-
-    /// Move the tab at `from` so that it sits where `to` was; `to` may be one past the end.
-    fn move_tab(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
-        let Some(order) = tab_order(self.tabs.len(), from, to) else {
-            return;
-        };
-        let active = self
-            .active
-            .and_then(|a| order.iter().position(|ix| *ix == a));
-        let mut tabs: Vec<Option<Tab>> = self.tabs.drain(..).map(Some).collect();
-        self.tabs = order.iter().filter_map(|ix| tabs[*ix].take()).collect();
-        self.active = active;
-        cx.notify();
-    }
-
     /// The path of the open file, as a quiet line under the tabs.
-    fn render_breadcrumbs(&self, path: &str, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_breadcrumbs(
+        &self,
+        path: &str,
+        view: &Entity<FileView>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let t = theme(cx).clone();
         let mut row = h_flex()
             .h(px(28.))
@@ -919,7 +742,7 @@ impl Workspace {
             .px(px(12.))
             .gap(px(4.))
             .bg(t.editor);
-        let parts: Vec<&str> = path.split('/').collect();
+        let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
         for (i, part) in parts.iter().enumerate() {
             if i > 0 {
                 row = row.child(icon(Icon::ChevronRight, 12., t.placeholder));
@@ -931,10 +754,7 @@ impl Workspace {
             }));
         }
         // The symbols around the cursor, when a language server knows them.
-        let trail = self
-            .active_view()
-            .map(|view| view.read(cx).symbol_trail())
-            .unwrap_or_default();
+        let trail = view.read(cx).symbol_trail();
         for name in trail {
             row = row
                 .child(icon(Icon::ChevronRight, 12., t.placeholder))
@@ -1199,24 +1019,7 @@ impl Render for Workspace {
             self.panel_width = default_width;
             self.remember_panel_width(None, cx);
         }
-        let active = self
-            .active
-            .and_then(|ix| self.tabs.get(ix))
-            .map(|tab| (tab.path.clone(), tab.view.clone()));
-        let centre = match active {
-            Some((path, view)) => v_flex()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .child(self.render_tab_bar(cx))
-                .child(self.render_breadcrumbs(&path, cx))
-                .child(div().flex_1().min_h_0().child(view)),
-            None => v_flex()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .child(self.render_empty(cx)),
-        };
+        let centre = self.render_centre(cx);
         v_flex()
             .size_full()
             .bg(t.chrome)
@@ -1265,12 +1068,17 @@ impl Render for Workspace {
                 this.toggle_command_palette(window, cx)
             }))
             .on_action(
-                cx.listener(|this, _: &CloseTab, window, cx| match this.active {
-                    Some(ix) => this.close_tab(ix, window, cx),
+                cx.listener(|this, _: &CloseTab, window, cx| match this.pane().active {
+                    Some(ix) => this.close_tab(this.pane, ix, window, cx),
                     None => window.remove_window(),
                 }),
             )
             .on_action(cx.listener(|this, _: &NextTab, window, cx| this.cycle_tab(1, window, cx)))
+            .on_action(cx.listener(|this, _: &SplitRight, window, cx| this.split_right(window, cx)))
+            .on_action(cx.listener(|this, _: &NextPane, window, cx| this.cycle_pane(1, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &PreviousPane, window, cx| this.cycle_pane(-1, window, cx)),
+            )
             .on_action(
                 cx.listener(|this, _: &PreviousTab, window, cx| this.cycle_tab(-1, window, cx)),
             )
@@ -1321,63 +1129,5 @@ impl Render for Workspace {
                 )
             })
             .children(self.render_trust_prompt(cx))
-    }
-}
-
-/// A tab while it is being dragged along the tab bar.
-#[derive(Clone)]
-struct DraggedTab {
-    ix: usize,
-    name: SharedString,
-}
-
-impl Render for DraggedTab {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx).clone();
-        h_flex()
-            .h(px(TAB_BAR_HEIGHT))
-            .px(px(12.))
-            .gap(px(6.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(t.border)
-            .bg(t.elevated)
-            .child(icon(crate::file_icon::file_icon(&self.name), 14., t.muted))
-            .child(label(self.name.clone()).text_color(t.text))
-    }
-}
-
-/// The new order of `len` tabs after the one at `from` is dropped on position `to`
-/// (`to == len` means after the last). `None` when nothing would move.
-fn tab_order(len: usize, from: usize, to: usize) -> Option<Vec<usize>> {
-    if from >= len || to > len {
-        return None;
-    }
-    // Dropped on a tab to its right, it lands after that tab; to its left, before it.
-    let target = if to > from { to.min(len - 1) } else { to };
-    if target == from {
-        return None;
-    }
-    let mut order: Vec<usize> = (0..len).filter(|ix| *ix != from).collect();
-    order.insert(target, from);
-    Some(order)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::tab_order;
-
-    #[test]
-    fn a_dropped_tab_takes_the_place_it_was_dropped_on() {
-        assert_eq!(tab_order(4, 0, 2), Some(vec![1, 2, 0, 3]));
-        assert_eq!(tab_order(4, 3, 1), Some(vec![0, 3, 1, 2]));
-        assert_eq!(tab_order(3, 0, 3), Some(vec![1, 2, 0]));
-    }
-
-    #[test]
-    fn a_tab_dropped_where_it_is_does_not_move() {
-        assert_eq!(tab_order(3, 1, 1), None);
-        assert_eq!(tab_order(3, 2, 3), None);
-        assert_eq!(tab_order(3, 5, 0), None);
     }
 }

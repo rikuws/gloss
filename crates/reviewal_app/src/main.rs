@@ -130,6 +130,9 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-shift-f", ws::FindInProject, None),
         KeyBinding::new("secondary-w", ws::CloseTab, None),
         KeyBinding::new("ctrl-tab", ws::NextTab, None),
+        KeyBinding::new("secondary-\\", ws::SplitRight, None),
+        KeyBinding::new("secondary-k secondary-right", ws::NextPane, None),
+        KeyBinding::new("secondary-k secondary-left", ws::PreviousPane, None),
         KeyBinding::new("ctrl-shift-tab", ws::PreviousTab, None),
         KeyBinding::new("secondary-q", Quit, None),
         KeyBinding::new("secondary-,", OpenSettings, None),
@@ -202,6 +205,7 @@ fn menus() -> Vec<Menu> {
             items: vec![
                 MenuItem::action("Open…", ws::Open),
                 MenuItem::separator(),
+                MenuItem::action("Split Right", ws::SplitRight),
                 MenuItem::action("Close Tab", ws::CloseTab),
             ],
         },

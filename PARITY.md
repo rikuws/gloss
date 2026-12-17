@@ -16,7 +16,7 @@ gaps from the list below and re-measures.
 
 ## Score
 
-Round 9 (2026-12-17): **41 of 48 items match, 7 are partial, none is missing.**
+Round 10 (2026-12-17): **41 of 48 items match, 7 are partial, none is missing.**
 Round 6 (2026-12-17): 32 of 48 match, 11 partial, 5 missing.
 Round 5 (2026-12-17): 30 of 48 match, 12 partial, 6 missing.
 Round 4 (2026-12-17): 28 of 48 match, 11 partial, 9 missing.
@@ -55,7 +55,7 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 10 | Next drops to outlined while a question is being written | ✓ | |
 | 11 | Status bar: open notes, blockers, warnings, "Claude answering · 12s", key readout | ✓ | |
 | 12 | Diagnostics in the status bar | ✓ | Error and warning counts; a click lists every problem. |
-| 13 | Tabs | ◐ | Preview tabs (italic), close on hover, ⌘W, reorder by dragging. No split panes, no pinned tabs. |
+| 13 | Tabs | ◐ | Preview tabs (italic), close on hover, ⌘W, reorder by dragging, split right (⌘\\) with tabs dragged between panes. Panes share the width equally; no split down, no pinned tabs. |
 | 14 | Breadcrumbs | ✓ | Path, then the enclosing symbols when a language server runs. |
 | 15 | Menus: File, Edit, View, Go, Review, Window, Help | ◐ | All seven exist; Window has Minimize and Zoom, Help has the command palette and settings (no telemetry or licence items). Not seen on macOS yet. |
 | 16 | Reviewal Night / Day following the system | ✓ | Same values as `reviewal.json`; `REVIEWAL_THEME` overrides. |
@@ -88,7 +88,7 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 33 | Resolved strip with Reopen | ✓ | |
 | 34 | Step marker row above the current step | ✓ | |
 | 35 | Author ribbon from agent blame, falling back to note ranges | ✓ | |
-| 36 | Language servers: go to definition, references, hover, diagnostics | ◐ | All four work with a server found on PATH (rust-analyzer, typescript-language-server, pyright, gopls, clangd). Nothing is downloaded, and a definition outside the folder is named, not opened. Checked with TypeScript only. |
+| 36 | Language servers: go to definition, references, hover, diagnostics | ◐ | All four work with a server found on PATH (rust-analyzer, typescript-language-server, pyright, gopls, clangd); a definition in a library outside the folder opens too. Nothing is downloaded, so a server must already be installed. Checked with TypeScript only. |
 | 37 | Inline blame on the cursor line, pop-over with All / Threads / Commits | ✓ | An agent's line names the agent, model and time; any other committed line names the commit's author. Resting on the hint opens the pop-over with All / Threads / Commits. "Open commit" opens the commit's page on the host, not an in-app commit view. |
 | 38 | Ask: composer in a card or under the selection, Switch agent, streamed answer, Stop, Try again, Dismiss | ✓ | Agents run exactly as in Reviewal (read-only, non-interactive). |
 | 39 | Composer input | ✓ | Wraps long questions; click, drag, double and triple click, Shift and word keys select; cut, copy, paste. Typing goes through the platform's text input, so dead keys and input methods compose in place (built to the interface, not yet tried with a real input method). No undo. |

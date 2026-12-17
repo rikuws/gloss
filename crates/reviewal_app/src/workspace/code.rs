@@ -43,21 +43,24 @@ impl Workspace {
     fn open_place(&mut self, place: &Location, window: &mut Window, cx: &mut Context<Self>) {
         let Some(review) = &self.review else { return };
         let relative = review.read(cx).intel.read(cx).relative(&place.path);
-        match relative {
-            Some(path) => {
-                let view = self.open_file(&path, None, false, window, cx);
-                let position = place.range.start;
-                view.update(cx, |view, cx| {
-                    view.reveal_position(position);
-                    cx.notify();
-                });
+        // A library outside the folder under review opens too, by its full path: read-only
+        // like everything else, with nothing to compare it against.
+        let path = match relative {
+            Some(path) => path,
+            None if place.path.is_file() => place.path.to_string_lossy().replace('\\', "/"),
+            None => {
+                return self.say(
+                    format!("Defined outside this folder: {}", place.path.display()),
+                    cx,
+                )
             }
-            // A library outside the folder under review: say where, open nothing.
-            None => self.say(
-                format!("Defined outside this folder: {}", place.path.display()),
-                cx,
-            ),
-        }
+        };
+        let view = self.open_file(&path, None, true, window, cx);
+        let position = place.range.start;
+        view.update(cx, |view, cx| {
+            view.reveal_position(position);
+            cx.notify();
+        });
     }
 
     /// Several places: list them with their line of code and open the one chosen.
@@ -115,8 +118,7 @@ impl Workspace {
 
     /// The commits that changed the open file, newest first, to choose from.
     pub(super) fn file_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(review), Some(tab)) = (&self.review, self.active.and_then(|a| self.tabs.get(a)))
-        else {
+        let (Some(review), Some(tab)) = (&self.review, self.pane().active_tab()) else {
             return;
         };
         let (root, path) = (review.read(cx).root.clone(), tab.path.clone());

@@ -352,7 +352,11 @@ fn load(root: std::path::PathBuf, path: String, against: String, dark: bool) -> 
     let text = on_disk
         .map(|bytes| String::from_utf8_lossy(&bytes).to_string())
         .unwrap_or_default();
-    let base = git::show(&root, &against, &path);
+    // A file outside the folder (a library a definition led to) has nothing to compare with.
+    let outside = std::path::Path::new(&path).is_absolute();
+    let base = (!outside)
+        .then(|| git::show(&root, &against, &path))
+        .flatten();
     let hunks = if base.is_some() {
         git::file_hunks(&root, &against, &path)
     } else {
@@ -365,7 +369,7 @@ fn load(root: std::path::PathBuf, path: String, against: String, dark: bool) -> 
     if text.ends_with('\n') || text.is_empty() {
         lines.pop(); // no phantom line after the final newline
     }
-    let mut added = vec![base.is_none() && exists; lines.len()];
+    let mut added = vec![base.is_none() && exists && !outside; lines.len()];
     for h in &hunks {
         for n in h.new_start..h.new_start + h.new_count {
             if let Some(flag) = (n as usize).checked_sub(1).and_then(|ix| added.get_mut(ix)) {
@@ -647,7 +651,7 @@ impl FileView {
         self.selection.map(|s| s.lines())
     }
 
-    fn cursor_line(&self) -> Option<u32> {
+    pub fn cursor_line(&self) -> Option<u32> {
         self.selection.map(|s| s.head.line)
     }
 
