@@ -16,7 +16,8 @@ gaps from the list below and re-measures.
 
 ## Score
 
-Round 2 (2026-12-17): **24 of 45 items match, 11 are partial, 10 are missing.**
+Round 3 (2026-12-17): **26 of 45 items match, 11 are partial, 8 are missing.**
+Round 2 (2026-12-17): 24 match, 11 partial, 10 missing.
 Round 1 (2026-12-17): 24 match, 8 partial, 13 missing.
 
 Counted from the table below. "Match" means the behaviour and the look agree with Reviewal's code
@@ -38,8 +39,8 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 4 | Live reload: event log and git state polled every 700 ms off the main thread | ✓ | Open files also reload when they change on disk. |
 | 5 | Review base: walkthrough start, else merge base with the default branch, else HEAD | ✓ | |
 | 6 | No telemetry, no updater | ◐ | The new app has no network code at all. The old Remiss app still links Sentry until it is removed. |
-| 7 | `reviewal` CLI, MCP server, LSP, web viewer, Copilot skills | ✗ | Our own TypeScript; move `cli/` over unchanged. |
-| 8 | `reviewal open <path>:<line>` opens the app at a line | ✗ | The app takes a folder argument only. |
+| 7 | `reviewal` CLI, MCP server, LSP, web viewer, Copilot skills | ✓ | `cli/` moved over as it was, without the Zed editor extension (`cli/editors/zed`). Its docs still describe that extension. |
+| 8 | `reviewal open <path>:<line>` opens the app at a line | ✓ | A second launch hands its request to the running window over a local Unix socket. On Windows each launch opens its own window. |
 
 ### Window chrome
 
@@ -118,7 +119,8 @@ the rebuild is a product decision; until it is made they are not counted.
 ```sh
 cargo test -p reviewal_core -p reviewal_app
 cargo clippy -p reviewal_core -p reviewal_app --all-targets -- -D warnings
-REVIEWAL_CLI="node ../reviewal/cli/dist/cli.js" scripts/reviewal-demo-repo.sh /tmp/reviewal-demo-repo
+(cd cli && npm ci && npm run build)
+REVIEWAL_CLI="node $PWD/cli/dist/cli.js" scripts/reviewal-demo-repo.sh /tmp/reviewal-demo-repo
 REVIEWAL_DEMO_STEP=1 cargo run -p reviewal_app -- /tmp/reviewal-demo-repo
 ```
 

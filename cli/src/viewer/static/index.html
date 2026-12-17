@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Reviewal</title>
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <strong class="brand">Reviewal</strong>
+    <span id="range" class="range"></span>
+    <span id="summary" class="summary"></span>
+    <span class="spacer"></span>
+    <label class="toggle"><input type="checkbox" id="opt-full"> Full files</label>
+    <label class="toggle"><input type="checkbox" id="opt-resolved"> Show resolved</label>
+    <button type="button" id="refresh-pill" class="pill" hidden>Updates available. Refresh</button>
+    <button type="button" id="help-btn" class="ghost" aria-label="Keyboard shortcuts">?</button>
+  </header>
+  <div class="layout">
+    <nav class="side" aria-label="Review navigation">
+      <section id="walkthrough" class="walkthrough" hidden>
+        <h2 id="wt-title"></h2>
+        <div class="wt-nav">
+          <button type="button" id="wt-prev" aria-label="Previous step">‹ Prev</button>
+          <span id="wt-pos" aria-live="polite"></span>
+          <button type="button" id="wt-next" aria-label="Next step">Next ›</button>
+        </div>
+        <ol id="wt-steps"></ol>
+      </section>
+      <h2 class="side-h">Files</h2>
+      <ul id="files" class="files"></ul>
+    </nav>
+    <main id="main" class="main" tabindex="-1"><p class="empty">Loading…</p></main>
+  </div>
+  <dialog id="help">
+    <h2>Keyboard</h2>
+    <dl>
+      <dt>n / p</dt><dd>Next / previous walkthrough step</dd>
+      <dt>j / k</dt><dd>Next / previous open note</dd>
+      <dt>] / [</dt><dd>Next / previous file</dd>
+      <dt>Click a line number</dt><dd>Comment on it (Shift-click to extend the range)</dd>
+    </dl>
+    <form method="dialog"><button>Close</button></form>
+  </dialog>
+</body>
+</html>

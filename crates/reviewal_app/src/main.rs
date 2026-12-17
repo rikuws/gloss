@@ -11,6 +11,7 @@ mod ask;
 mod file_view;
 mod git;
 mod input;
+mod launch;
 mod markdown;
 mod panel;
 mod review;
@@ -24,8 +25,9 @@ use gpui::{
     actions, point, px, size, App, AppContext as _, Application, Bounds, KeyBinding, Menu,
     MenuItem, TitlebarOptions, WindowBounds, WindowOptions,
 };
+use launch::Request;
 use std::borrow::Cow;
-use std::path::PathBuf;
+use std::time::Duration;
 use theme::Theme;
 use workspace::Workspace;
 
@@ -143,7 +145,7 @@ fn menus() -> Vec<Menu> {
     ]
 }
 
-fn open_window(path: Option<PathBuf>, cx: &mut App) {
+fn open_window(request: Request, cx: &mut App) {
     let bounds = match std::env::var("REVIEWAL_WINDOW_SIZE").ok().and_then(|v| {
         let (w, h) = v.split_once('x')?;
         Some(size(px(w.parse().ok()?), px(h.parse().ok()?)))
@@ -163,19 +165,48 @@ fn open_window(path: Option<PathBuf>, cx: &mut App) {
     };
     let result = cx.open_window(options, move |window, cx| {
         cx.set_global(Theme::for_appearance(window.appearance()));
-        cx.new(|cx| Workspace::new(path.as_deref(), window, cx))
+        cx.new(|cx| Workspace::new(request, window, cx))
     });
     if let Err(err) = result {
         eprintln!("{APP_NAME} could not open a window: {err:#}");
     }
 }
 
+/// Show `request` in the window that already has its repository, or in a new one.
+fn handle_request(request: Request, cx: &mut App) {
+    for handle in cx.windows() {
+        let Some(handle) = handle.downcast::<Workspace>() else {
+            continue;
+        };
+        let shown = handle
+            .update(cx, |workspace, window, cx| {
+                if !workspace.shows(&request, cx) {
+                    return false;
+                }
+                workspace.open_request(request.clone(), window, cx);
+                window.activate_window();
+                true
+            })
+            .unwrap_or(false);
+        if shown {
+            cx.activate(true);
+            return;
+        }
+    }
+    open_window(request, cx);
+    cx.activate(true);
+}
+
 fn main() {
-    // `reviewal [path]`: review the repository that contains `path` (default: the current folder).
-    let path = std::env::args()
-        .nth(1)
-        .map(PathBuf::from)
-        .or_else(|| std::env::current_dir().ok());
+    // `reviewal [folder] [file[:line]]`: review the repository that contains the path (default:
+    // the current folder). If Reviewal is already running, it takes the request and this exits.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let request = Request::parse(&args, &cwd);
+    if launch::forward(&request) {
+        return;
+    }
+    let incoming = launch::listen();
     Application::new().run(move |cx: &mut App| {
         if let Err(err) = cx.text_system().add_fonts(fonts()) {
             eprintln!("{APP_NAME} could not load its fonts: {err:#}");
@@ -191,7 +222,20 @@ fn main() {
             }
         })
         .detach();
-        open_window(path, cx);
+        open_window(request, cx);
         cx.activate(true);
+        if let Some(incoming) = incoming {
+            cx.spawn(async move |cx| loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(150))
+                    .await;
+                while let Ok(request) = incoming.try_recv() {
+                    if cx.update(|cx| handle_request(request, cx)).is_err() {
+                        return;
+                    }
+                }
+            })
+            .detach();
+        }
     });
 }

@@ -6,6 +6,8 @@
 //!    a review along
 
 use crate::file_view::{FileView, FileViewEvent};
+use crate::git;
+use crate::launch::Request;
 use crate::panel::{PanelEvent, ReviewPanel};
 use crate::review::{RepoReview, StepRef};
 use crate::theme::{readable, theme, Theme, TEXT_MIN, UI_FONT};
@@ -72,7 +74,7 @@ impl Focusable for Workspace {
 }
 
 impl Workspace {
-    pub fn new(path: Option<&Path>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(request: Request, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let appearance = cx.observe_window_appearance(window, |_, window, cx| {
             cx.set_global(Theme::for_appearance(window.appearance()));
             cx.refresh_windows();
@@ -86,11 +88,50 @@ impl Workspace {
             focus: cx.focus_handle(),
             _subscriptions: vec![appearance],
         };
-        if let Some(path) = path {
-            this.open_repo(path, window, cx);
-        }
+        this.open_request(request, window, cx);
         window.focus(&this.focus);
         this
+    }
+
+    /// Whether this window already reviews the repository `request` is about.
+    pub fn shows(&self, request: &Request, cx: &App) -> bool {
+        let (Some(review), Some(root)) = (&self.review, &request.root) else {
+            return false;
+        };
+        git::toplevel(root).is_some_and(|top| top == review.read(cx).root)
+    }
+
+    /// Open what a launch asked for: its repository, then its file at its line.
+    pub fn open_request(&mut self, request: Request, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(root) = &request.root {
+            if !self.shows(&request, cx) {
+                self.open_repo(root, window, cx);
+            }
+        }
+        let (Some(review), Some((file, line))) = (&self.review, request.file) else {
+            return;
+        };
+        let root = review.read(cx).root.clone();
+        // Paths arrive absolute; the repository root may be reached through a symlink.
+        let relative = file
+            .strip_prefix(&root)
+            .map(Path::to_path_buf)
+            .ok()
+            .or_else(|| {
+                let file = file.canonicalize().ok()?;
+                Some(
+                    file.strip_prefix(root.canonicalize().ok()?)
+                        .ok()?
+                        .to_path_buf(),
+                )
+            });
+        match relative {
+            Some(relative) if root.join(&relative).is_file() => {
+                let path = relative.to_string_lossy().replace('\\', "/");
+                self.open_file(&path, line, false, window, cx);
+            }
+            _ => log::warn!("{} is not a file in {}", file.display(), root.display()),
+        }
     }
 
     fn open_repo(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
