@@ -81,6 +81,10 @@ const redactCases = [
   'API_KEY = abcdef123456-foo.bar', 'api_key=abcdef123456+tail(1)', 'PASSWORD: abcdefghijkl.9',
   // A rejected candidate must not hide a later assignment that starts inside it.
   'password=not-a-secret-password: mysecret123456', 'secret=aaaaaaaaaaaaaaaa.api_key=bbbbbbbbbbbb1 password: ünïcödé-secret=abcdefghijk12',
+  // Where JavaScript and other regex engines part ways: `\s` has U+FEFF and no U+0085, and `/i` never
+  // folds a non-ASCII character (ſ, the Kelvin sign K) onto an ASCII one.
+  'TOKEN\u0085' + 'a'.repeat(24), 'token\ufeff' + 'a'.repeat(24), 'Bearer\u00a0' + 'b'.repeat(24), 'Bearer ' + 'ſ'.repeat(24), 'paſſword = "hunter2hunter2"',
+  'to\u212aen ' + 'c'.repeat(24), 'password\u0085= "hunter2hunter2"', 'password = "hunter2\u0085hunter2"', 'api_\u212aey: s3cr3tvalue1234', 'httpſ://user:pa55word@example.com/x',
 ];
 
 // Whole files: a private key spans lines, and every line of it must go.

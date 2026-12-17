@@ -32,10 +32,16 @@ struct Rule {
     kind: Kind,
 }
 
+/// JavaScript's `\s` as the inside of a character class. Rust's `\s` is not the same set: it has
+/// U+0085 and lacks U+FEFF.
+const JS_SPACE: &str = r"\t\n\x0B\x0C\r \u{A0}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}";
+
 static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
-    // JavaScript's `\b` is ASCII-only; Rust's is Unicode-aware unless written `(?-u:\b)`.
+    // Three things differ from JavaScript unless spelled out: `\b` is ASCII-only there (here
+    // `(?-u:\b)`), `\s` is another set (`{s}`), and `/i` never matches a non-ASCII character to
+    // an ASCII one (`ſ` to `s`, the Kelvin sign to `k`), so case is ignored with `(?i-u:…)`.
     let r = |p: &str, kind: Kind| Rule {
-        re: Regex::new(&p.replace(r"\b", r"(?-u:\b)")).unwrap(),
+        re: Regex::new(&p.replace(r"\b", r"(?-u:\b)").replace("{s}", JS_SPACE)).unwrap(),
         kind,
     };
     vec![
@@ -57,19 +63,21 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Kind::Whole,
         ),
         r(
-            r"(?i)\b(Bearer|token)\s+[A-Za-z0-9._~+/-]{20,}=*",
+            r"(?i-u:\b(Bearer|token))[{s}]+[A-Za-z0-9._~+/-]{20,}=*",
             Kind::Bearer,
         ),
         r(
-            &format!(r#"(?i)\b({SECRET_NAME})(\s*[:=]\s*)(?:"([^\s"']{{8,}})"|'([^\s"']{{8,}})')"#),
+            &format!(
+                r#"(?i-u:\b({SECRET_NAME}))([{{s}}]*[:=][{{s}}]*)(?:"([^{{s}}"']{{8,}})"|'([^{{s}}"']{{8,}})')"#
+            ),
             Kind::Quoted,
         ),
         r(
-            &format!(r"(?i)\b({SECRET_NAME})(\s*[:=]\s*)([A-Za-z0-9_+/=-]{{12,}})"),
+            &format!(r"(?i-u:\b({SECRET_NAME}))([{{s}}]*[:=][{{s}}]*)([A-Za-z0-9_+/=-]{{12,}})"),
             Kind::Unquoted,
         ),
         r(
-            r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/:@]+:[^\s/@]+@",
+            r"(?i-u:\b([a-z][a-z0-9+.-]*://))[^{s}/:@]+:[^{s}/@]+@",
             Kind::UrlCredentials,
         ),
     ]
