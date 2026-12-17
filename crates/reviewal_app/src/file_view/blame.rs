@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::review::{ago, relative_time};
+use gpui::Div;
 
 /// How long the pointer rests on the hint before the pop-over opens, and how long it may be
 /// away (on its way from the hint to the pop-over) before it closes.
@@ -201,184 +202,19 @@ impl FileView {
     ) -> AnyElement {
         let threads = self.threads_on(line);
         let commits = usize::from(commit.is_some() || attribution.is_some());
-        let tab_button = |id: &'static str, label: String, glyph: Icon, to: Tab| {
-            let on = tab == to;
-            let color = if on { t.text } else { t.muted };
-            h_flex()
-                .id(id)
-                .flex_1()
-                .justify_center()
-                .gap(px(5.))
-                .h(px(26.))
-                .rounded(px(5.))
-                .cursor_pointer()
-                .when(on, |d| d.bg(t.selected))
-                .hover(|d| d.bg(t.hover))
-                .child(icon(glyph, 13., color))
-                .child(small(label).text_color(color))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(hover) = this.blame_hover.as_mut() {
-                        hover.tab = to;
-                    }
-                    cx.notify();
-                }))
-        };
-        let tabs = h_flex()
-            .gap(px(2.))
-            .p(px(2.))
-            .rounded(px(6.))
-            .bg(t.editor)
-            .child(tab_button(
-                "blame-all",
-                format!("All {}", threads.len() + commits),
-                Icon::List,
-                Tab::All,
-            ))
-            .child(tab_button(
-                "blame-threads",
-                format!("Threads {}", threads.len()),
-                Icon::MessageSquare,
-                Tab::Threads,
-            ))
-            .child(tab_button(
-                "blame-commits",
-                format!("Commits {commits}"),
-                Icon::GitCommit,
-                Tab::Commits,
-            ));
-        let quiet = |text: String| small(text).text_color(t.muted);
-        let dot = |slot: usize| {
-            div()
-                .size(px(8.))
-                .flex_none()
-                .rounded_full()
-                .bg(t.player(slot))
-        };
-        let title = |glyph: Icon, text: String| {
-            h_flex().gap(px(8.)).child(icon(glyph, 13., t.muted)).child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(13.))
-                    .child(text),
-            )
-        };
+        let tabs = Self::render_blame_tabs(tab, threads.len(), commits, t, cx);
         let thread_rows: Vec<AnyElement> = threads
             .iter()
-            .map(|&ix| {
-                let card = &self.cards[ix];
-                let heading = card
-                    .body
-                    .lines()
-                    .find(|l| !l.trim().is_empty())
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                let who = match &card.model {
-                    Some(model) => format!("{} · {model}", card.author),
-                    None => card.author.clone(),
-                };
-                let replies = card.replies.len();
-                v_flex()
-                    .id(("blame-thread", ix))
-                    .gap(px(2.))
-                    .px(px(8.))
-                    .py(px(6.))
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .hover(|d| d.bg(t.hover))
-                    .child(title(Icon::MessageSquare, heading))
-                    .child(
-                        h_flex()
-                            .pl(px(21.))
-                            .gap(px(6.))
-                            .child(dot(card.slot))
-                            .child(quiet(who))
-                            .child(quiet(format!("· {}", relative_time(&card.created_at))))
-                            .when(replies > 0, |d| {
-                                d.child(quiet(format!(
-                                    "· {replies} repl{}",
-                                    if replies == 1 { "y" } else { "ies" }
-                                )))
-                            }),
-                    )
-                    // The thread is a card under these lines: bring it into view.
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(row) = this.rows.iter().position(|r| *r == Row::Card(ix)) {
-                            this.list.scroll_to_reveal_item(row);
-                        }
-                        this.blame_hover = None;
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            })
+            .map(|&ix| self.render_blame_thread(ix, t, cx))
             .collect();
-        let commit_row = (commits > 0).then(|| {
-            let mut row = v_flex()
-                .gap(px(2.))
-                .px(px(8.))
-                .py(px(6.))
-                .rounded(px(6.))
-                .bg(t.hover.opacity(0.4));
-            row = match &commit {
-                Some(commit) => {
-                    let short = git::short_sha(&commit.sha);
-                    let link = self
-                        .remote
-                        .as_deref()
-                        .and_then(|remote| commit_link(remote, &commit.sha));
-                    row.child(title(Icon::GitCommit, commit.summary.clone()))
-                        .child(
-                            h_flex()
-                                .pl(px(21.))
-                                .gap(px(6.))
-                                .child(quiet(format!("{} • {short}", commit.author)))
-                                .child(quiet(format!("· {}", ago(commit.time * 1000))))
-                                .child(div().flex_1())
-                                .children(link.map(|link| {
-                                    h_flex()
-                                        .id("blame-open-commit")
-                                        .gap(px(4.))
-                                        .cursor_pointer()
-                                        .child(small("Open commit"))
-                                        .child(icon(Icon::ArrowRight, 12., t.text))
-                                        .on_click(move |_, _, cx| cx.open_url(&link))
-                                })),
-                        )
-                }
-                None => row.child(title(Icon::GitCommit, "Not committed yet".to_string())),
-            };
-            if let Some(a) = &attribution {
-                row = row.child(
-                    h_flex()
-                        .pl(px(21.))
-                        .pt(px(4.))
-                        .gap(px(6.))
-                        .child(dot(agent_slot(&a.agent)))
-                        .child(small(agent_line(a)))
-                        .children(a.session.as_ref().map(|session| {
-                            let short: String = session.chars().take(8).collect();
-                            quiet(format!("· session {short}"))
-                        })),
-                );
-                if let Some(prompt) = &a.prompt {
-                    row = row.child(
-                        div()
-                            .pl(px(21.))
-                            .italic()
-                            .child(quiet(format!("“{prompt}”"))),
-                    );
-                }
-            }
-            row.into_any_element()
-        });
+        let commit_row = (commits > 0)
+            .then(|| self.render_blame_commit(commit.as_deref(), attribution.as_ref(), t));
         let mut list = v_flex().gap(px(4.));
         list = match tab {
             Tab::Threads => list.children(thread_rows),
             Tab::Commits => list.children(commit_row),
             Tab::All => list
-                .child(div().px(px(8.)).child(quiet("Recent".to_string())))
+                .child(div().px(px(8.)).child(quiet(t, "Recent".to_string())))
                 .children(thread_rows)
                 .children(commit_row),
         };
@@ -407,6 +243,201 @@ impl FileView {
             .child(list)
             .into_any_element()
     }
+
+    /// All, Threads, Commits: what the pop-over lists, with how many of each.
+    fn render_blame_tabs(
+        tab: Tab,
+        threads: usize,
+        commits: usize,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let tab_button = |id: &'static str, label: String, glyph: Icon, to: Tab| {
+            let on = tab == to;
+            let color = if on { t.text } else { t.muted };
+            h_flex()
+                .id(id)
+                .flex_1()
+                .justify_center()
+                .gap(px(5.))
+                .h(px(26.))
+                .rounded(px(5.))
+                .cursor_pointer()
+                .when(on, |d| d.bg(t.selected))
+                .hover(|d| d.bg(t.hover))
+                .child(icon(glyph, 13., color))
+                .child(small(label).text_color(color))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(hover) = this.blame_hover.as_mut() {
+                        hover.tab = to;
+                    }
+                    cx.notify();
+                }))
+        };
+        h_flex()
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded(px(6.))
+            .bg(t.editor)
+            .child(tab_button(
+                "blame-all",
+                format!("All {}", threads + commits),
+                Icon::List,
+                Tab::All,
+            ))
+            .child(tab_button(
+                "blame-threads",
+                format!("Threads {threads}"),
+                Icon::MessageSquare,
+                Tab::Threads,
+            ))
+            .child(tab_button(
+                "blame-commits",
+                format!("Commits {commits}"),
+                Icon::GitCommit,
+                Tab::Commits,
+            ))
+    }
+
+    /// A note or step on the line; a click brings its card into view.
+    fn render_blame_thread(&self, ix: usize, t: &Theme, cx: &Context<Self>) -> AnyElement {
+        let card = &self.cards[ix];
+        let heading = card
+            .body
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let who = match &card.model {
+            Some(model) => format!("{} · {model}", card.author),
+            None => card.author.clone(),
+        };
+        let replies = card.replies.len();
+        v_flex()
+            .id(("blame-thread", ix))
+            .gap(px(2.))
+            .px(px(8.))
+            .py(px(6.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .hover(|d| d.bg(t.hover))
+            .child(title(t, Icon::MessageSquare, heading))
+            .child(
+                h_flex()
+                    .pl(px(21.))
+                    .gap(px(6.))
+                    .child(dot(t, card.slot))
+                    .child(quiet(t, who))
+                    .child(quiet(t, format!("· {}", relative_time(&card.created_at))))
+                    .when(replies > 0, |d| {
+                        d.child(quiet(
+                            t,
+                            format!("· {replies} repl{}", if replies == 1 { "y" } else { "ies" }),
+                        ))
+                    }),
+            )
+            // The thread is a card under these lines: bring it into view.
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(row) = this.rows.iter().position(|r| *r == Row::Card(ix)) {
+                    this.list.scroll_to_reveal_item(row);
+                }
+                this.blame_hover = None;
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    /// The commit that last touched the line, and the agent session that wrote it when known.
+    fn render_blame_commit(
+        &self,
+        commit: Option<&git::Commit>,
+        attribution: Option<&Attribution>,
+        t: &Theme,
+    ) -> AnyElement {
+        let mut row = v_flex()
+            .gap(px(2.))
+            .px(px(8.))
+            .py(px(6.))
+            .rounded(px(6.))
+            .bg(t.hover.opacity(0.4));
+        row = match commit {
+            Some(commit) => {
+                let short = git::short_sha(&commit.sha);
+                let link = self
+                    .remote
+                    .as_deref()
+                    .and_then(|remote| commit_link(remote, &commit.sha));
+                row.child(title(t, Icon::GitCommit, commit.summary.clone()))
+                    .child(
+                        h_flex()
+                            .pl(px(21.))
+                            .gap(px(6.))
+                            .child(quiet(t, format!("{} • {short}", commit.author)))
+                            .child(quiet(t, format!("· {}", ago(commit.time * 1000))))
+                            .child(div().flex_1())
+                            .children(link.map(|link| {
+                                h_flex()
+                                    .id("blame-open-commit")
+                                    .gap(px(4.))
+                                    .cursor_pointer()
+                                    .child(small("Open commit"))
+                                    .child(icon(Icon::ArrowRight, 12., t.text))
+                                    .on_click(move |_, _, cx| cx.open_url(&link))
+                            })),
+                    )
+            }
+            None => row.child(title(t, Icon::GitCommit, "Not committed yet".to_string())),
+        };
+        if let Some(a) = attribution {
+            row = row.child(
+                h_flex()
+                    .pl(px(21.))
+                    .pt(px(4.))
+                    .gap(px(6.))
+                    .child(dot(t, agent_slot(&a.agent)))
+                    .child(small(agent_line(a)))
+                    .children(a.session.as_ref().map(|session| {
+                        let short: String = session.chars().take(8).collect();
+                        quiet(t, format!("· session {short}"))
+                    })),
+            );
+            if let Some(prompt) = &a.prompt {
+                row = row.child(
+                    div()
+                        .pl(px(21.))
+                        .italic()
+                        .child(quiet(t, format!("“{prompt}”"))),
+                );
+            }
+        }
+        row.into_any_element()
+    }
+}
+
+fn quiet(t: &Theme, text: String) -> Div {
+    small(text).text_color(t.muted)
+}
+
+/// A dot in an author's colour.
+fn dot(t: &Theme, slot: usize) -> Div {
+    div()
+        .size(px(8.))
+        .flex_none()
+        .rounded_full()
+        .bg(t.player(slot))
+}
+
+/// The first line of a pop-over row: a glyph and one line of text, cut short if it is long.
+fn title(t: &Theme, glyph: Icon, text: String) -> Div {
+    h_flex().gap(px(8.)).child(icon(glyph, 13., t.muted)).child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_size(px(13.))
+            .child(text),
+    )
 }
 
 #[cfg(test)]
