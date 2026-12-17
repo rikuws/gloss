@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# Builds a signed, notarized release of Reviewal on this Mac, into target/reviewal/dist:
+#
+#   Reviewal-<version>-<arch>.dmg         the app, stapled, beside a link to Applications
+#   Reviewal-<version>-<arch>.dSYM.zip    symbols, for reading crash reports
+#   reviewal-skills-<version>.tar.gz      the agent skills and their installer (cli/skills)
+#   SHA256SUMS.txt
+#
+#   scripts/release-reviewal 0.2.0             # build it
+#   scripts/release-reviewal 0.2.0 --publish   # build it, tag HEAD v0.2.0, push the tag and
+#                                             # publish those files as a GitHub release
+#
+# Signs with your Developer ID certificate (see scripts/bundle-reviewal for REVIEWAL_SIGNING
+# and SIGN_IDENTITY). Notarizes with the "reviewal" notarytool profile in your keychain
+# (NOTARY_PROFILE picks another). SKIP_NOTARIZE=1 skips it for a dry run, and ad hoc signing
+# always does; neither can be published. See RELEASING.md.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+usage() {
+    echo "usage: scripts/release-reviewal <version> [--publish]" >&2
+    exit 1
+}
+[[ $# -ge 1 && $# -le 2 ]] || usage
+VERSION="${1#v}"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || usage
+PUBLISH=false
+if [[ $# -eq 2 ]]; then
+    [[ "$2" == --publish ]] || usage
+    PUBLISH=true
+fi
+TAG="v$VERSION"
+NOTARY_PROFILE="${NOTARY_PROFILE:-reviewal}"
+
+export REVIEWAL_VERSION="$VERSION"
+export REVIEWAL_SIGNING="${REVIEWAL_SIGNING:-developer-id}"
+TARGET="${REVIEWAL_TARGET:-$(rustc -vV | sed -n 's/^host: //p')}"
+export REVIEWAL_TARGET="$TARGET"
+case "$TARGET" in
+    aarch64-*) ARCH=arm64 ;;
+    x86_64-*) ARCH=x86_64 ;;
+    *) echo "Unsupported target $TARGET" >&2; exit 1 ;;
+esac
+
+OUT=target/reviewal
+APP="$OUT/Reviewal.app"
+DIST="$OUT/dist"
+NAME="Reviewal-$VERSION-$ARCH"
+DMG="$DIST/$NAME.dmg"
+
+# Everything a publish needs, checked before building rather than after.
+if [[ "$PUBLISH" == true ]]; then
+    [[ -z "${SKIP_NOTARIZE:-}" ]] || { echo "Can't publish with SKIP_NOTARIZE set." >&2; exit 1; }
+    [[ "$REVIEWAL_SIGNING" == developer-id ]] ||
+        { echo "Can't publish unless REVIEWAL_SIGNING is developer-id." >&2; exit 1; }
+    if [[ -n "$(git status --porcelain)" ]]; then
+        echo "Commit or stash your changes first: the release is built from $TAG, which is HEAD." >&2
+        exit 1
+    fi
+    if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null &&
+        [[ "$(git rev-parse "$TAG^{commit}")" != "$(git rev-parse HEAD)" ]]; then
+        echo "$TAG already exists and isn't HEAD." >&2
+        exit 1
+    fi
+    if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+        echo "$TAG is already on GitHub." >&2
+        exit 1
+    fi
+    gh auth status >/dev/null || { echo "Sign in to GitHub first: gh auth login" >&2; exit 1; }
+    xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null || {
+        echo "There's no working \"$NOTARY_PROFILE\" notarytool profile. See RELEASING.md." >&2
+        exit 1
+    }
+fi
+
+source scripts/lib/reviewal-signing.sh
+scripts/bundle-reviewal
+
+if [[ "$(codesign -dvv "$APP" 2>&1)" != *"Authority=Developer ID Application"* ]]; then
+    echo "Not signed with Developer ID, so not notarizing: this build runs only on this Mac."
+    SKIP_NOTARIZE=1
+fi
+
+notarize() {
+    [[ -z "${SKIP_NOTARIZE:-}" ]] || return 0
+    local auth=(--keychain-profile "$NOTARY_PROFILE")
+
+    echo "Notarizing $1…"
+    local result status id
+    result="$(mktemp)"
+    xcrun notarytool submit "$1" "${auth[@]}" --wait --output-format json >"$result"
+    status="$(plutil -extract status raw "$result")"
+    id="$(plutil -extract id raw "$result")"
+    rm "$result"
+    if [[ "$status" != Accepted ]]; then
+        echo "Notarization of $1 ended $status. Apple's log:" >&2
+        xcrun notarytool log "$id" "${auth[@]}" >&2 || true
+        exit 1
+    fi
+}
+
+staple() {
+    [[ -n "${SKIP_NOTARIZE:-}" ]] || xcrun stapler staple "$1"
+}
+
+rm -rf "$DIST"
+mkdir -p "$DIST"
+
+# The app first, stapled so it opens without a trip to Apple's servers.
+ditto -c -k --keepParent "$APP" "$DIST/notarize.zip"
+notarize "$DIST/notarize.zip"
+rm "$DIST/notarize.zip"
+staple "$APP"
+
+# Then the disk image.
+STAGE="$(mktemp -d)"
+ditto "$APP" "$STAGE/Reviewal.app"
+ln -s /Applications "$STAGE/Applications"
+hdiutil create -quiet -volname Reviewal -srcfolder "$STAGE" -format ULFO -ov "$DMG"
+rm -rf "$STAGE"
+if [[ "$SIGN_IDENTITY" != "-" ]]; then
+    codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
+fi
+notarize "$DMG"
+staple "$DMG"
+
+echo "Writing symbols"
+rm -rf "$OUT/reviewal.dSYM"
+dsymutil "target/$TARGET/release/reviewal" -o "$OUT/reviewal.dSYM"
+ditto -c -k --keepParent "$OUT/reviewal.dSYM" "$DIST/$NAME.dSYM.zip"
+
+echo "Packing agent skills"
+SKILLS="reviewal-skills-$VERSION"
+STAGE="$(mktemp -d)"
+mkdir "$STAGE/$SKILLS"
+cp -R cli/skills/ "$STAGE/$SKILLS/"
+COPYFILE_DISABLE=1 tar -czf "$DIST/$SKILLS.tar.gz" -C "$STAGE" "$SKILLS"
+rm -rf "$STAGE"
+
+(cd "$DIST" && shasum -a 256 ./*.dmg ./*.zip ./*.tar.gz | sed 's| \./| |' >SHA256SUMS.txt)
+
+if [[ -z "${SKIP_NOTARIZE:-}" ]]; then
+    spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
+fi
+
+echo "Release $VERSION is ready in $DIST:"
+ls -l "$DIST"
+
+if [[ "$PUBLISH" == true ]]; then
+    git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || git tag -a "$TAG" -m "Reviewal $VERSION"
+    git push origin "$TAG"
+    gh release create "$TAG" "$DIST"/* --title "Reviewal $VERSION" --generate-notes --verify-tag --latest
+fi

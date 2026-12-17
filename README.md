@@ -1,109 +1,49 @@
-# Remiss
+# Reviewal
 
-Remiss is a native macOS workspace for GitHub pull request review.
+Reviewal is a local-first workspace for reviewing agent-written code. An agent (Copilot CLI,
+Claude Code, Codex) writes a walkthrough and notes anchored to the code; you read them in a
+calm, review-only native app, ask the agent about any line, resolve notes, and export a
+pending GitHub review.
 
-It is read-only by design. The app is meant for understanding a change,
-navigating the surrounding code, keeping review state in one place, and leaving
-clear review feedback. It is not an editor, merge tool, or chat-first code
-assistant.
+This repository began as Remiss, a pull request review app. That app is gone; what is here is
+Reviewal rebuilt on GPUI alone, with no editor fork underneath.
 
-## Download
+## Layout
 
-- [Latest macOS build](https://github.com/rikuws/remiss/releases/latest/download/remiss-latest-macos.dmg)
-- [Latest Windows portable build](https://github.com/rikuws/remiss/releases/latest/download/remiss-latest-windows.zip)
-- [All releases](https://github.com/rikuws/remiss/releases)
+- `crates/reviewal_core`: the review store, reducer, content anchors, redaction and agent
+  blame (schema v1).
+- `crates/reviewal_app` (binary `reviewal`): the app. Review bar, review panel, a read-only
+  file view with the diff inline, note and step cards, Ask, tabs and split panes, find, project
+  search, and language servers found on your PATH.
+- `cli/`: the TypeScript `reviewal` CLI, MCP server, LSP and web viewer that agents write
+  reviews with, and the agent skills in `cli/skills`.
+- `PARITY.md`: how close the app is to the Reviewal it replaces, row by row.
 
-Remiss is early alpha. The core review workflow is usable, but onboarding,
-provider setup, and distribution are still being hardened.
-
-## What Remiss Does
-
-- Opens GitHub pull requests in a focused desktop review workspace.
-- Combines PR metadata, changed files, review threads, and local checkout
-  context.
-- Provides diff navigation, structural diff views, and a read-only source
-  browser for nearby code.
-- Keeps review comments, status, and submission actions inside the review flow.
-- Can generate Review Briefs and Guided Review routes when experimental AI
-  features are explicitly enabled and a provider is configured.
-- Uses managed language servers where available for richer source context.
-
-## Review Workflow
-
-Remiss is built around the part of review where most time is lost:
-understanding what changed, finding the important context, judging risk, and
-staying oriented across a longer review.
-
-A typical review starts from a GitHub pull request, loads the PR data and local
-checkout context, then moves through the diff, source browser, comments, Review
-Brief, and Guided Review surfaces as needed. The center of the app is the review
-workspace, not a browser tab or a prompt box.
-
-## Boundaries
-
-- Remiss does not edit code, stage files, merge branches, or resolve conflicts.
-- macOS is the primary target today.
-- Pull request data comes through the GitHub CLI, so `gh auth login` is required.
-- Local code intelligence prefers a checked-out copy of the repository at the PR
-  head.
-
-## AI and Privacy
-
-AI features are experimental, off by default, and provider-dependent. Review
-Briefs and Guided Review may send pull request metadata, changed file lists,
-review comments, snippets, and local checkout paths to the selected provider.
-Codex/Copilot background jobs have a separate opt-in setting.
-
-Codex-backed flows run with a read-only sandbox and no network access. Copilot
-flows are constrained to read/search/glob tools. Provider setup and unavailable
-states are treated as visible review states, not generic loading states.
-
-## Notes
-
-Remiss uses small forks of difftastic and sem for embedded structural diffs and
-semantic review evidence. See `THIRD_PARTY_NOTICES.md` for attribution and fork
-details.
-
-`PLAN.md` captures the product direction. `DESIGN_LANGUAGE.md` and
-`UI_IMPLEMENTATION_GUIDE.md` capture the current interface and GPUI rules.
-
-## Development
-
-For working on the repo locally:
+## Build and run
 
 ```sh
-cargo fmt --check
-./scripts/check-line-budget.sh
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test --all-features
-cargo run
+(cd cli && npm ci && npm run build)
+scripts/reviewal-demo-repo.sh /tmp/reviewal-demo-repo    # a scratch repository with a review
+cargo run -p reviewal_app -- /tmp/reviewal-demo-repo
 ```
-
-To run the app with deterministic local fixture data instead of live GitHub
-queues:
 
 ```sh
-REMISS_DEMO_MODE=1 cargo run
+cargo test --workspace
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+(cd cli && npm run check)
 ```
 
-To build a local app bundle:
+Settings live in `~/.config/reviewal/settings.json` (`%APPDATA%\Reviewal` on Windows); ⌘,
+creates the file with every key commented out and opens it.
 
-```sh
-./scripts/build-app.sh
-```
+Releases are built on a Mac: see `crates/reviewal_app/RELEASING.md`.
 
-To capture a deterministic macOS screenshot artifact, build the packaged app and
-run the capture helper:
+## Privacy
 
-```sh
-REMISS_ENABLE_SPARKLE=0 ./scripts/build-app.sh
-./scripts/capture-screenshot-macos.sh \
-  --scenario review-workspace \
-  --output screenshots/macos/review-workspace.png
-```
+The app has no network code: no telemetry, no crash upload, no updater. Language servers run
+only after you trust a folder, and none is downloaded. Review data stays in the repository's
+`.git/reviewal`.
 
-Screenshot mode stages Remiss into a known demo review workspace, writes a
-`<output>.ready` marker when that screen has rendered, and leaves platform PNG
-capture to the helper scripts. It does not do baseline image comparison or visual diffing.
-The GitHub screenshot workflow is manual-only; it no longer runs automatically
-for pull requests or posts screenshot artifact comments.
+## Licence
+
+MIT, see `LICENSE`. Third-party software is listed in `THIRD_PARTY_NOTICES.md`.
