@@ -1,7 +1,7 @@
 //! The question input in the Ask composer: a small multi-line text field.
 //! Enter submits, Shift-Enter starts a new line, Esc cancels.
 
-use crate::theme::{theme, UI_FONT};
+use crate::theme::theme;
 use crate::ui::{h_flex, v_flex};
 use gpui::prelude::*;
 use gpui::{
@@ -249,7 +249,7 @@ impl Render for TextInput {
             .w_full()
             .cursor_text()
             .overflow_hidden()
-            .font_family(UI_FONT)
+            .font_family(theme(cx).ui_font.clone())
             .text_size(px(14.))
             .line_height(px(20.))
             .text_color(t.text)

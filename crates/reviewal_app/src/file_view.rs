@@ -9,10 +9,11 @@
 use crate::ask::{self, AgentCli};
 use crate::git::{self, Hunk};
 use crate::input::{InputEvent, TextInput};
-use crate::markdown::{code_line, code_line_marked, markdown};
+use crate::markdown::{code_line_marked, markdown};
 use crate::review::{byline, color_slot, when, AskSeed, RepoReview, ReviewEvent, StepRef};
+use crate::settings::settings;
 use crate::syntax::{self, LineColors};
-use crate::theme::{blend, readable, theme, Theme, MONO_FONT, NON_TEXT_MIN, TEXT_MIN};
+use crate::theme::{blend, readable, theme, Theme, NON_TEXT_MIN, TEXT_MIN};
 use crate::ui::{
     avatar, button, chip, h_flex, icon, icon_button, keep_last_word, label, readout, small,
     tooltip, v_flex, ButtonStyle, Icon,
@@ -36,11 +37,10 @@ mod cards;
 mod find;
 mod menu;
 mod scrollbar;
+mod word_diff;
 
 use find::FindBar;
 
-const LINE_HEIGHT: f32 = 24.;
-const CODE_SIZE: f32 = 15.;
 /// Advance of one Geist Mono character at the code size.
 const CHAR_WIDTH: f32 = 9.;
 const CARD_MAX_WIDTH: f32 = 720.;
@@ -78,6 +78,10 @@ struct Doc {
     hunks: Vec<Hunk>,
     /// Colours of the base version's lines (0-based old line numbers), for removed lines.
     base_colors: Vec<LineColors>,
+    /// Word-level changes of small one-for-one hunks: per hunk, per removed line.
+    word_removed: Vec<word_diff::LineMarks>,
+    /// The same for the lines that replaced them, by 0-based line.
+    word_added: HashMap<usize, Vec<std::ops::Range<usize>>>,
     exists: bool,
 }
 
@@ -286,6 +290,26 @@ fn load(root: std::path::PathBuf, path: String, against: String, dark: bool) -> 
         }
         _ => Vec::new(),
     };
+    let mut word_removed = vec![Vec::new(); hunks.len()];
+    let mut word_added = HashMap::new();
+    for (ix, h) in hunks.iter().enumerate() {
+        let old: Vec<String> = h.removed.iter().map(|l| expand_tabs(l)).collect();
+        let Some(first) = (h.new_start as usize).checked_sub(1) else {
+            continue;
+        };
+        let Some(new) = lines.get(first..first + h.new_count as usize) else {
+            continue;
+        };
+        if let Some((removed, added)) = word_diff::hunk_marks(&old, new) {
+            word_removed[ix] = removed;
+            word_added.extend(
+                added
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, marks)| (first + i, marks)),
+            );
+        }
+    }
     Doc {
         text,
         lines,
@@ -293,6 +317,8 @@ fn load(root: std::path::PathBuf, path: String, against: String, dark: bool) -> 
         added,
         hunks,
         base_colors,
+        word_removed,
+        word_added,
         exists,
     }
 }
@@ -864,11 +890,19 @@ impl FileView {
             .flatten()
             .map(|slot| t.player(slot));
         // Who wrote the cursor line, as a quiet hint after the code.
-        let marks = self
+        let found = self
             .find
             .as_ref()
             .map(|f| f.marks_on(n, t.signal))
             .unwrap_or_default();
+        let changed = doc
+            .word_added
+            .get(&ix)
+            .into_iter()
+            .flatten()
+            .map(|r| (r.clone(), t.added.opacity(0.32)))
+            .collect();
+        let marks = word_diff::overlay(changed, found);
         let blame = is_cursor
             .then(|| self.blame.get(ix).cloned().flatten())
             .flatten()
@@ -878,12 +912,12 @@ impl FileView {
             });
         h_flex()
             .id(("line", n as usize))
-            .h(px(LINE_HEIGHT))
+            .h(px(t.code_line_height))
             .w_full()
             .bg(bg)
-            .font_family(MONO_FONT)
-            .text_size(px(CODE_SIZE))
-            .line_height(px(LINE_HEIGHT))
+            .font_family(t.mono_font.clone())
+            .text_size(px(t.code_size))
+            .line_height(px(t.code_line_height))
             .child(self.gutter(Some(n), ribbon, added.then_some(t.added), is_cursor, t))
             .child(
                 div()
@@ -901,7 +935,7 @@ impl FileView {
                         .child(icon(Icon::Sparkle, 12., t.muted))
                         .child(
                             small(who)
-                                .font_family(crate::theme::UI_FONT)
+                                .font_family(t.ui_font.clone())
                                 .text_color(t.muted),
                         ),
                 )
@@ -943,20 +977,28 @@ impl FileView {
             .checked_sub(1)
             .and_then(|ix| doc.base_colors.get(ix))
             .unwrap_or(&empty);
+        let marks: Vec<_> = doc
+            .word_removed
+            .get(hunk)
+            .and_then(|lines| lines.get(i))
+            .into_iter()
+            .flatten()
+            .map(|r| (r.clone(), t.deleted.opacity(0.32)))
+            .collect();
         h_flex()
-            .h(px(LINE_HEIGHT))
+            .h(px(t.code_line_height))
             .w_full()
             .bg(blend(t.deleted.opacity(0.13), t.editor))
-            .font_family(MONO_FONT)
-            .text_size(px(CODE_SIZE))
-            .line_height(px(LINE_HEIGHT))
+            .font_family(t.mono_font.clone())
+            .text_size(px(t.code_size))
+            .line_height(px(t.code_line_height))
             .child(self.gutter(None, None, Some(t.deleted), false, t))
             .child(
                 div()
                     .pl(px(10.))
                     .flex_none()
                     .whitespace_nowrap()
-                    .child(code_line(&text, colors, t)),
+                    .child(code_line_marked(&text, colors, &marks, t)),
             )
             .into_any_element()
     }
@@ -968,13 +1010,13 @@ impl FileView {
         };
         let accent = t.player(m.slot);
         h_flex()
-            .h(px(LINE_HEIGHT))
+            .h(px(t.code_line_height))
             .pl(px(self.gutter_width()))
             .gap(px(8.))
             .child(div().w(px(16.)).h(px(2.)).flex_none().bg(accent))
             .child(
                 div()
-                    .font_family(MONO_FONT)
+                    .font_family(t.mono_font.clone())
                     .text_size(px(12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(readable(accent, t.editor, TEXT_MIN))

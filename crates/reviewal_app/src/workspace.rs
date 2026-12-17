@@ -11,14 +11,16 @@ use crate::launch::Request;
 use crate::panel::{PanelEvent, ReviewPanel};
 use crate::picker::{Picker, PickerEvent, PickerItem};
 use crate::review::{RepoReview, ReviewEvent, StepRef};
-use crate::theme::{readable, theme, Theme, TEXT_MIN, UI_FONT};
+use crate::settings::{settings, MAX_PANEL_WIDTH, MIN_PANEL_WIDTH};
+use crate::theme::{readable, theme, Theme, TEXT_MIN};
 use crate::ui::{
     button, h_flex, icon, icon_button, label, readout, small, tooltip, v_flex, ButtonStyle, Icon,
 };
 use gpui::prelude::*;
 use gpui::{
     actions, deferred, div, px, relative, Action, App, Context, Entity, FocusHandle, Focusable,
-    FontWeight, PathPromptOptions, Subscription, Window, WindowControlArea,
+    FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions,
+    Subscription, Window, WindowControlArea,
 };
 use reviewal_core::{resolve_anchor, schema::Severity, PreparedText};
 use std::path::Path;
@@ -49,7 +51,6 @@ actions!(
     ]
 );
 
-const PANEL_WIDTH: f32 = 300.;
 const TITLE_BAR_HEIGHT: f32 = 34.;
 const TAB_BAR_HEIGHT: f32 = 32.;
 const STATUS_BAR_HEIGHT: f32 = 28.;
@@ -119,6 +120,11 @@ fn commands() -> Vec<(&'static str, String, Box<dyn Action>)> {
             plain("Ctrl-Shift-Tab"),
             Box::new(PreviousTab),
         ),
+        command(
+            "reviewal: open settings",
+            key(","),
+            Box::new(crate::OpenSettings),
+        ),
         command("reviewal: quit", key("Q"), Box::new(crate::Quit)),
     ]
 }
@@ -142,6 +148,10 @@ pub struct Workspace {
     tabs: Vec<Tab>,
     active: Option<usize>,
     panel_open: bool,
+    panel_width: f32,
+    /// The settings default the width was last taken from, to follow an edit of the file.
+    panel_width_default: f32,
+    resizing_panel: bool,
     modal: Option<Modal>,
     focus: FocusHandle,
     _window_subscription: Subscription,
@@ -158,7 +168,8 @@ impl Focusable for Workspace {
 impl Workspace {
     pub fn new(request: Request, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let appearance = cx.observe_window_appearance(window, |_, window, cx| {
-            cx.set_global(Theme::for_appearance(window.appearance()));
+            let theme = Theme::resolve(window.appearance(), settings(cx));
+            cx.set_global(theme);
             cx.refresh_windows();
         });
         let mut this = Self {
@@ -167,6 +178,9 @@ impl Workspace {
             tabs: Vec::new(),
             active: None,
             panel_open: true,
+            panel_width: settings(cx).panel_width,
+            panel_width_default: settings(cx).panel_width,
+            resizing_panel: false,
             modal: None,
             focus: cx.focus_handle(),
             _window_subscription: appearance,
@@ -797,6 +811,66 @@ impl Workspace {
     }
 
     /// "◆ 3 open notes · 1 blocker · 2 warnings" and, while an agent answers, "Claude answering · 12s".
+    /// The panel's right edge: drag to resize, double-click for the default width.
+    fn render_panel_handle(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let line = if self.resizing_panel {
+            t.border_focused
+        } else {
+            gpui::transparent_black()
+        };
+        div()
+            .id("panel-resize-handle")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(self.panel_width - 3.))
+            .w(px(6.))
+            .cursor_col_resize()
+            .occlude()
+            .flex()
+            .justify_center()
+            .child(div().w(px(2.)).h_full().bg(line))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    if event.click_count >= 2 {
+                        this.panel_width = settings(cx).panel_width;
+                    } else {
+                        this.resizing_panel = true;
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            // The handle sits above everything under the pointer, so it hears the drag too.
+            .on_mouse_move(cx.listener(Self::drag_panel_edge))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::release_panel_edge))
+    }
+
+    fn drag_panel_edge(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.resizing_panel {
+            return;
+        }
+        if !event.dragging() {
+            self.resizing_panel = false;
+            cx.notify();
+            return;
+        }
+        let width = f32::from(event.position.x).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
+        if width != self.panel_width {
+            self.panel_width = width;
+            cx.notify();
+        }
+    }
+
+    fn release_panel_edge(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.resizing_panel {
+            self.resizing_panel = false;
+            cx.notify();
+        }
+    }
+
     fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx).clone();
         let mut bar = h_flex()
@@ -824,7 +898,7 @@ impl Workspace {
                 .count();
             let toned = |text: String, tone| {
                 div()
-                    .font_family(crate::theme::MONO_FONT)
+                    .font_family(t.mono_font.clone())
                     .text_size(px(12.))
                     .text_color(readable(tone, t.chrome, TEXT_MIN))
                     .child(text)
@@ -860,6 +934,18 @@ impl Workspace {
                     d.child(toned(format!("{name} answering · {secs}s"), t.signal))
                 });
         }
+        // What is wrong with the settings file, until it is fixed.
+        if let Some(problem) = settings(cx).problems.first() {
+            bar = bar.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(t.mono_font.clone())
+                    .text_size(px(12.))
+                    .text_color(readable(t.warning, t.chrome, TEXT_MIN))
+                    .child(format!("settings.json {problem}")),
+            );
+        }
         // The keys that move a review along, always in view.
         bar.child(div().flex_1()).child(
             div()
@@ -872,6 +958,11 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx).clone();
+        let default_width = settings(cx).panel_width;
+        if default_width != self.panel_width_default {
+            self.panel_width_default = default_width;
+            self.panel_width = default_width;
+        }
         let active = self
             .active
             .and_then(|ix| self.tabs.get(ix))
@@ -894,7 +985,7 @@ impl Render for Workspace {
             .size_full()
             .bg(t.chrome)
             .text_color(t.text)
-            .font_family(UI_FONT)
+            .font_family(t.ui_font.clone())
             .text_size(px(14.))
             .track_focus(&self.focus)
             .key_context("Workspace")
@@ -934,6 +1025,9 @@ impl Render for Workspace {
                     view.update(cx, |view, cx| view.resolve_at_cursor(cx));
                 }
             }))
+            .on_mouse_move(cx.listener(Self::drag_panel_edge))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::release_panel_edge))
+            .when(self.resizing_panel, |d| d.cursor_col_resize())
             .child(self.render_title_bar(cx))
             .child(
                 div()
@@ -942,12 +1036,13 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .w_full()
+                    .relative()
                     .when_some(
                         self.panel.clone().filter(|_| self.panel_open),
                         |d, panel| {
                             d.child(
                                 div()
-                                    .w(px(PANEL_WIDTH))
+                                    .w(px(self.panel_width))
                                     .h_full()
                                     .flex_none()
                                     .border_r_1()
@@ -956,7 +1051,11 @@ impl Render for Workspace {
                             )
                         },
                     )
-                    .child(centre),
+                    .child(centre)
+                    // After the centre, so the handle is above the code it overlaps.
+                    .when(self.panel.is_some() && self.panel_open, |d| {
+                        d.child(self.render_panel_handle(cx))
+                    }),
             )
             .child(self.render_status_bar(cx))
             .when_some(self.modal.as_ref(), |d, modal| {

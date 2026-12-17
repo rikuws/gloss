@@ -3,7 +3,7 @@
 //! Type scale (information never goes below 12px, overlines excepted):
 //!   body 14 · byline 14 semibold · readout 12 mono muted · overline 11 mono caps · chip 12 mono
 
-use crate::theme::{blend, readable, theme, MONO_FONT, NON_TEXT_MIN, TEXT_MIN};
+use crate::theme::{blend, readable, theme, NON_TEXT_MIN, TEXT_MIN};
 use gpui::prelude::*;
 use gpui::{div, px, AnyView, App, Div, FontWeight, Hsla, SharedString, Stateful, Window};
 use reviewal_core::{Actor, ActorKind};
@@ -53,7 +53,7 @@ pub fn small(text: impl Into<SharedString>) -> Div {
 /// Metadata as an instrument readout: 12px mono, muted.
 pub fn readout(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
-        .font_family(MONO_FONT)
+        .font_family(theme(cx).mono_font.clone())
         .text_size(px(12.))
         .line_height(px(18.))
         .text_color(theme(cx).muted)
@@ -63,7 +63,7 @@ pub fn readout(text: impl Into<SharedString>, cx: &App) -> Div {
 /// Overline: 11px mono caps, muted.
 pub fn overline(text: &str, cx: &App) -> Div {
     div()
-        .font_family(MONO_FONT)
+        .font_family(theme(cx).mono_font.clone())
         .text_size(px(11.))
         .line_height(px(16.))
         .font_weight(FontWeight::MEDIUM)
@@ -133,7 +133,7 @@ pub fn chip(
         })
         .child(
             div()
-                .font_family(MONO_FONT)
+                .font_family(theme(cx).mono_font.clone())
                 .text_size(px(12.))
                 .line_height(px(18.))
                 .text_color(fg)
@@ -241,7 +241,7 @@ impl ButtonSpec {
             .when_some(self.key, |d, k| {
                 d.child(
                     div()
-                        .font_family(MONO_FONT)
+                        .font_family(theme(cx).mono_font.clone())
                         .text_size(px(12.))
                         .line_height(px(18.))
                         .text_color(fg.opacity(0.7))

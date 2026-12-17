@@ -1,7 +1,7 @@
 //! The centred pick-one-of-many modal behind the file finder and the command palette.
 
 use crate::input::{InputEvent, TextInput};
-use crate::theme::{readable, theme, NON_TEXT_MIN, UI_FONT};
+use crate::theme::{readable, theme, NON_TEXT_MIN};
 use crate::ui::{h_flex, readout, small, v_flex};
 use gpui::prelude::*;
 use gpui::{
@@ -176,7 +176,7 @@ impl Render for Picker {
             .border_1()
             .border_color(readable(t.border, t.elevated, NON_TEXT_MIN))
             .shadow_lg()
-            .font_family(UI_FONT)
+            .font_family(t.ui_font.clone())
             .text_color(t.text)
             .capture_key_down(cx.listener(Self::key_down))
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(PickerEvent::Dismiss)))

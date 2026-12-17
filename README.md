@@ -18,6 +18,9 @@ rest of this file is the old one, and stays until the rebuild replaces it.
 cargo run -p reviewal_app -- /path/to/a/git/repository
 ```
 
+Settings live in `~/.config/reviewal/settings.json` (`%APPDATA%\Reviewal` on Windows); ⌘, creates
+the file with every key commented out and opens it.
+
 ## Download
 
 - [Latest macOS build](https://github.com/rikuws/remiss/releases/latest/download/remiss-latest-macos.dmg)

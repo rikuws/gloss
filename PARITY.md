@@ -16,7 +16,8 @@ gaps from the list below and re-measures.
 
 ## Score
 
-Round 4 (2026-12-17): **28 of 48 items match, 11 are partial, 9 are missing.**
+Round 5 (2026-12-17): **30 of 48 items match, 12 are partial, 6 are missing.**
+Round 4 (2026-12-17): 28 of 48 match, 11 partial, 9 missing.
 Scope set (2026-12-17): three essentials added, so 26 of 48 match, 11 partial, 11 missing.
 Round 3 (2026-12-17): 26 of 45 match, 11 partial, 8 missing.
 Round 2 (2026-12-17): 24 match, 11 partial, 10 missing.
@@ -58,7 +59,7 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 16 | Reviewal Night / Day following the system | ✓ | Same values as `reviewal.json`; `REVIEWAL_THEME` overrides. |
 | 17 | Geist and Geist Mono bundled | ✓ | |
 | 18 | Scrollbars | ◐ | Our own thumb in the file view, draggable. Missing: the review panel, and diff or note marks on the track. |
-| 19 | Resizable panel, dock left or right | ✗ | Fixed at 300 px on the left; ⌘B hides it. |
+| 19 | Resizable panel, dock left or right | ◐ | Drag the panel's edge (200 to 640 px), double-click for the default; the default is a setting. Missing: docking on the right, and remembering the width between launches. |
 | 20 | Restricted-mode notice with "Trust Folder…" | ✗ | Only meaningful with language servers. |
 
 ### Review panel
@@ -77,7 +78,7 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | # | Reviewal | Status | Notes |
 | --- | --- | --- | --- |
 | 27 | Whole file, read-only, with the diff against the base inline | ✓ | Removed lines sit above what replaced them. |
-| 28 | Word-level diff inside changed lines | ✗ | |
+| 28 | Word-level diff inside changed lines | ✓ | For hunks that replace up to five lines one for one; larger hunks stay whole lines. |
 | 29 | Syntax colours in the Reviewal palette | ◐ | Same palette, but TextMate grammars instead of tree-sitter, so some tokens differ. |
 | 30 | Note and step cards: avatar, author, model, chips, time, Markdown body, replies | ✓ | |
 | 31 | Severity bar and chip; current step outlined in the author colour | ✓ | |
@@ -101,7 +102,7 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | --- | --- | --- | --- |
 | 46 | Command palette | ✓ | ⌘⇧P. Our own picker with fuzzy matching; lists every command the app has, with its key. |
 | 47 | File finder (⌘P) | ✓ | Same picker over the repository's files (tracked and untracked, ignores respected). |
-| 48 | Settings file (theme, fonts, preferred agent) | ✗ | Only `REVIEWAL_THEME` and `REVIEWAL_AGENT` today. |
+| 48 | Settings file (theme, fonts, preferred agent) | ✓ | `settings.json` in `~/.config/reviewal` (JSON with comments): theme mode, code font and size, UI font, agent, panel width. Re-read on save; a wrong value is named in the status bar. ⌘, opens it in the system editor, since Reviewal does not edit. |
 
 ### Shipping
 

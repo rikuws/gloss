@@ -5377,6 +5377,7 @@ dependencies = [
  "lucide-icons",
  "pulldown-cmark",
  "reviewal_core",
+ "serde_json",
  "tempfile",
 ]
 

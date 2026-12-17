@@ -4,7 +4,9 @@
 //! colour per author. Any coloured *text* goes through [`readable`], which moves the colour's
 //! lightness until it reaches the WCAG ratio against the surface it renders on.
 
-use gpui::{rgb, App, Global, Hsla, Rgba, WindowAppearance};
+use gpui::{rgb, App, Global, Hsla, Rgba, SharedString, WindowAppearance};
+
+use crate::settings::{Settings, ThemeMode};
 
 pub const TEXT_MIN: f32 = 4.5;
 pub const NON_TEXT_MIN: f32 = 3.0;
@@ -59,6 +61,11 @@ pub struct Theme {
     /// 0 human, 2 Codex, 3 Claude, 4 Copilot; the rest by name hash.
     pub players: [Hsla; 8],
     pub syntax: Syntax,
+    /// From the settings file: the fonts, and the code size with its line height.
+    pub ui_font: SharedString,
+    pub mono_font: SharedString,
+    pub code_size: f32,
+    pub code_line_height: f32,
 }
 
 impl Global for Theme {}
@@ -118,6 +125,10 @@ impl Theme {
                 special: c(0x56d4c4),
                 tag: c(0xff8f8f),
             },
+            ui_font: UI_FONT.into(),
+            mono_font: MONO_FONT.into(),
+            code_size: 15.,
+            code_line_height: 24.,
         }
     }
 
@@ -171,20 +182,35 @@ impl Theme {
                 special: c(0x0e8a7e),
                 tag: c(0xcf222e),
             },
+            ui_font: UI_FONT.into(),
+            mono_font: MONO_FONT.into(),
+            code_size: 15.,
+            code_line_height: 24.,
         }
     }
 
-    /// `REVIEWAL_THEME=night|day` wins; otherwise the theme follows the system appearance.
-    pub fn for_appearance(appearance: WindowAppearance) -> Self {
-        match std::env::var("REVIEWAL_THEME").ok().as_deref() {
-            Some("day") | Some("light") => return Theme::day(),
-            Some("night") | Some("dark") => return Theme::night(),
-            _ => {}
-        }
-        match appearance {
-            WindowAppearance::Light | WindowAppearance::VibrantLight => Theme::day(),
-            _ => Theme::night(),
-        }
+    /// The theme for a window: `REVIEWAL_THEME=night|day` wins, then the settings file's mode,
+    /// then the system appearance. Fonts and the code size come from the settings.
+    pub fn resolve(appearance: WindowAppearance, settings: &Settings) -> Self {
+        let forced = match std::env::var("REVIEWAL_THEME").ok().as_deref() {
+            Some("day") | Some("light") => ThemeMode::Day,
+            Some("night") | Some("dark") => ThemeMode::Night,
+            _ => settings.theme,
+        };
+        let mut theme = match forced {
+            ThemeMode::Day => Theme::day(),
+            ThemeMode::Night => Theme::night(),
+            ThemeMode::System => match appearance {
+                WindowAppearance::Light | WindowAppearance::VibrantLight => Theme::day(),
+                _ => Theme::night(),
+            },
+        };
+        theme.ui_font = settings.ui_font_family.clone().into();
+        theme.mono_font = settings.buffer_font_family.clone().into();
+        theme.code_size = settings.buffer_font_size;
+        // The "comfortable" line height: the golden ratio, on whole pixels so rows stay crisp.
+        theme.code_line_height = (settings.buffer_font_size * 1.618).round();
+        theme
     }
 
     pub fn player(&self, slot: usize) -> Hsla {

@@ -17,6 +17,7 @@ mod markdown;
 mod panel;
 mod picker;
 mod review;
+mod settings;
 mod syntax;
 mod theme;
 mod tree;
@@ -33,7 +34,7 @@ use std::borrow::Cow;
 use theme::Theme;
 use workspace::Workspace;
 
-actions!(reviewal, [Quit, About]);
+actions!(reviewal, [Quit, About, OpenSettings]);
 
 const APP_NAME: &str = "Reviewal";
 
@@ -78,6 +79,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-tab", ws::NextTab, None),
         KeyBinding::new("ctrl-shift-tab", ws::PreviousTab, None),
         KeyBinding::new("secondary-q", Quit, None),
+        KeyBinding::new("secondary-,", OpenSettings, None),
         KeyBinding::new("up", p::SelectPrevious, Some("ReviewPanel")),
         KeyBinding::new("down", p::SelectNext, Some("ReviewPanel")),
         KeyBinding::new("home", p::SelectFirst, Some("ReviewPanel")),
@@ -104,6 +106,8 @@ fn menus() -> Vec<Menu> {
             name: APP_NAME.into(),
             items: vec![
                 MenuItem::action("About Reviewal", About),
+                MenuItem::separator(),
+                MenuItem::action("Settings…", OpenSettings),
                 MenuItem::separator(),
                 MenuItem::action("Quit Reviewal", Quit),
             ],
@@ -174,12 +178,60 @@ fn open_window(request: Request, cx: &mut App) {
         ..Default::default()
     };
     let result = cx.open_window(options, move |window, cx| {
-        cx.set_global(Theme::for_appearance(window.appearance()));
+        let theme = Theme::resolve(window.appearance(), settings::settings(cx));
+        cx.set_global(theme);
         cx.new(|cx| Workspace::new(request, window, cx))
     });
     if let Err(err) = result {
         eprintln!("{APP_NAME} could not open a window: {err:#}");
     }
+}
+
+/// Make `new` the settings of every window: the theme (mode, fonts, code size) follows.
+fn apply_settings(new: settings::Settings, cx: &mut App) {
+    let theme = Theme::resolve(cx.window_appearance(), &new);
+    cx.set_global(new);
+    cx.set_global(theme);
+    cx.refresh_windows();
+}
+
+/// Re-read the settings file whenever it changes on disk. The check is one `stat` a second,
+/// off the main thread.
+fn watch_settings(mut stamp: Option<(std::time::SystemTime, u64)>, cx: &mut App) {
+    cx.spawn(async move |cx| loop {
+        cx.background_executor()
+            .timer(std::time::Duration::from_secs(1))
+            .await;
+        let (now, loaded) = cx
+            .background_executor()
+            .spawn(async move {
+                let now = settings::stamp();
+                (now, (now != stamp).then(settings::load))
+            })
+            .await;
+        stamp = now;
+        if let Some(loaded) = loaded {
+            if cx.update(|cx| apply_settings(loaded, cx)).is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
+/// Open the settings file in the system's editor for it, creating it from the template first.
+/// Reviewal shows code but does not edit it, so the file opens elsewhere.
+fn open_settings(cx: &mut App) {
+    let write = cx
+        .background_executor()
+        .spawn(async { settings::ensure_file() });
+    cx.spawn(async move |cx| match write.await {
+        Ok(path) => {
+            let _ = cx.update(|cx| cx.open_with_system(&path));
+        }
+        Err(err) => eprintln!("{APP_NAME} could not create its settings file: {err}"),
+    })
+    .detach();
 }
 
 /// Show `request` in the window that already has its repository, or in a new one.
@@ -230,11 +282,14 @@ fn main() {
         if let Err(err) = cx.text_system().add_fonts(fonts()) {
             eprintln!("{APP_NAME} could not load its fonts: {err:#}");
         }
-        cx.set_global(Theme::night());
+        let stamp = settings::stamp();
+        apply_settings(settings::load(), cx);
+        watch_settings(stamp, cx);
         bind_keys(cx);
         cx.set_menus(menus());
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &About, _| {});
+        cx.on_action(|_: &OpenSettings, cx| open_settings(cx));
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
                 cx.quit();

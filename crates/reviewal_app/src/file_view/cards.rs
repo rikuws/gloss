@@ -310,7 +310,7 @@ impl FileView {
 
         // One clear action per card: the next step on a walkthrough card, Resolve on a note.
         let mut actions = h_flex().gap(px(4.)).child(div().flex_1());
-        let agent = ask::preferred(&self.review.read(cx).state);
+        let agent = ask::preferred(&self.review.read(cx).state, settings(cx).agent.as_deref());
         if let Some(agent) =
             agent.filter(|_| !has_composer && card.run.as_ref().is_none_or(|r| r.error.is_some()))
         {

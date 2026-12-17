@@ -4,7 +4,7 @@
 //! focus. F switches the tree between changed files and every file.
 
 use crate::review::{byline, color_slot, when, RepoReview, StepRef};
-use crate::theme::{readable, theme, MONO_FONT, NON_TEXT_MIN, TEXT_MIN};
+use crate::theme::{readable, theme, NON_TEXT_MIN, TEXT_MIN};
 use crate::tree::{self, TreeRow};
 use crate::ui::{
     avatar, h_flex, icon, keep_last_word, label, overline, readout, small, tooltip, v_flex, Icon,
@@ -411,7 +411,7 @@ impl Render for ReviewPanel {
                         icon(Icon::Check, 12., badge_fg)
                     } else {
                         div()
-                            .font_family(MONO_FONT)
+                            .font_family(t.mono_font.clone())
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(badge_fg)

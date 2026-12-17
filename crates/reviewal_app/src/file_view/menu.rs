@@ -73,7 +73,7 @@ impl FileView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let multi = self.selected_lines().is_some_and(|(a, b)| a != b);
-        let agent = ask::preferred(&self.review.read(cx).state);
+        let agent = ask::preferred(&self.review.read(cx).state, settings(cx).agent.as_deref());
         let hover = t.hover;
         let item = |id: &'static str, text: String, key: Option<&'static str>| {
             h_flex()
@@ -104,7 +104,7 @@ impl FileView {
             .border_color(t.border)
             .shadow_lg()
             .text_color(t.text)
-            .font_family(crate::theme::UI_FONT)
+            .font_family(t.ui_font.clone())
             .on_mouse_down_out(cx.listener(move |this, _, _, cx| close(this, cx)));
         if let Some(agent) = agent {
             let what = if multi { "Selection" } else { "This Line" };

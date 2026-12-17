@@ -2,7 +2,7 @@
 //! stay at body size, and code blocks are coloured like the code around the card.
 
 use crate::syntax::{self, LineColors};
-use crate::theme::{theme, Theme, MONO_FONT, UI_FONT};
+use crate::theme::{theme, Theme};
 use crate::ui::{h_flex, v_flex};
 use gpui::prelude::*;
 use gpui::{
@@ -259,8 +259,8 @@ fn parse(text: &str) -> Vec<Block> {
 }
 
 fn inline_text(inline: &Inline, heading: bool, t: &Theme) -> StyledText {
-    let base: Font = font(UI_FONT);
-    let mono: Font = font(MONO_FONT);
+    let base: Font = font(t.ui_font.clone());
+    let mono: Font = font(t.mono_font.clone());
     let runs: Vec<TextRun> = inline
         .spans
         .iter()
@@ -327,7 +327,7 @@ pub fn code_line_marked(
     marks: &[(std::ops::Range<usize>, Hsla)],
     t: &Theme,
 ) -> StyledText {
-    let mono: Font = font(MONO_FONT);
+    let mono: Font = font(t.mono_font.clone());
     let ok = |r: &std::ops::Range<usize>| {
         r.start <= r.end
             && r.end <= text.len()
@@ -387,7 +387,7 @@ fn render_blocks(blocks: &[Block], t: &Theme) -> Div {
                     .bg(t.editor)
                     .border_1()
                     .border_color(t.border_variant)
-                    .font_family(MONO_FONT)
+                    .font_family(t.mono_font.clone())
                     .text_size(px(13.))
                     .line_height(px(20.))
                     .overflow_hidden();
@@ -441,7 +441,7 @@ fn render_blocks(blocks: &[Block], t: &Theme) -> Div {
 pub fn markdown(text: &str, cx: &App) -> Div {
     let t = theme(cx);
     render_blocks(&parse(text), t)
-        .font_family(UI_FONT)
+        .font_family(t.ui_font.clone())
         .text_size(px(14.))
         .line_height(px(20.))
         .text_color(t.text)

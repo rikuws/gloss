@@ -11,7 +11,9 @@ impl FileView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(agent) = ask::preferred(&self.review.read(cx).state) else {
+        let Some(agent) =
+            ask::preferred(&self.review.read(cx).state, settings(cx).agent.as_deref())
+        else {
             log::warn!("no agent CLI found (copilot, claude or codex)");
             return;
         };

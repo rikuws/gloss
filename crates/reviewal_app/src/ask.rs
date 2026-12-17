@@ -131,14 +131,12 @@ pub fn available(state: &State) -> Vec<AgentCli> {
         .collect()
 }
 
-/// The agent to ask: `REVIEWAL_AGENT` if set, else the agent that wrote this review's walkthrough
+/// The agent to ask: `REVIEWAL_AGENT` if set, else the settings file's `agent`, else the agent that wrote this review's walkthrough
 /// or most recent note, else the first one installed (Copilot, Claude, Codex).
-pub fn preferred(state: &State) -> Option<AgentCli> {
+pub fn preferred(state: &State, setting: Option<&str>) -> Option<AgentCli> {
     let agents = available(state);
-    if let Some(want) = std::env::var("REVIEWAL_AGENT")
-        .ok()
-        .and_then(|v| AgentKind::of_actor(&v))
-    {
+    let env = std::env::var("REVIEWAL_AGENT").ok();
+    if let Some(want) = env.as_deref().or(setting).and_then(AgentKind::of_actor) {
         if let Some(a) = agents.iter().find(|a| a.kind == want) {
             return Some(a.clone());
         }
