@@ -1,3 +1,14 @@
+/**
+ * Random inputs for the same functions as `gen-vectors.ts`, with the TypeScript answers, to
+ * hunt for differences in the Rust port. Not part of the test suite: run it when either side's
+ * redaction or anchoring changes.
+ *
+ *   node scripts/fuzz-vectors.ts <seed> > /tmp/fuzz.json
+ *   REVIEWAL_FUZZ_VECTORS=/tmp/fuzz.json cargo test -p reviewal_core --test fuzz -- --ignored --nocapture
+ *
+ * The inputs lean on what regex engines disagree about: Unicode whitespace, case folding,
+ * line ends, and text that almost matches a secret rule.
+ */
 import { makeAnchor, normalize, resolveAnchor, snapshotHash, splitLines, lineSimilarity } from '../src/anchor.ts';
 import { redact, redactLines } from '../src/redact.ts';
 function rng(seed: number) { return () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
