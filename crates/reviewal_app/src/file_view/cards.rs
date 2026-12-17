@@ -1,6 +1,7 @@
 //! Note cards, step cards, running answers and the composer.
 
 use super::*;
+use gpui::{Div, Hsla};
 
 impl FileView {
     /// The agent answering in a thread: progress and Stop, the streamed answer, or what went wrong.
@@ -222,14 +223,67 @@ impl FileView {
         // author's colour; a note's severity is a 2px bar on its leading edge.
         let surface = t.elevated;
         let border = if card.is_current { accent } else { t.border };
-        let (ago, exact) = when(&card.created_at);
         let has_composer = self
             .composer
             .as_ref()
             .is_some_and(|c| c.host_card.as_deref() == Some(card.id.as_str()));
 
-        // Who, with what model, what kind of note, when: one line, metadata as mono readouts.
-        // In a narrow pane the line wraps instead of running out of the card.
+        let header = Self::render_card_header(card, t, cx);
+        let severity_bar = severity_look(card.severity, t).map(|(_, tone, _)| tone);
+
+        let mut body = v_flex().gap(px(8.)).child(markdown(&card.body, cx));
+        for reply in &card.replies {
+            body = body.child(Self::render_reply(reply, t, cx));
+        }
+        if let (Some(run), Some(thread)) = (&card.run, &card.thread) {
+            body = body.child(self.render_run(thread, run, t, cx));
+        }
+        if has_composer {
+            body = body.child(self.render_composer(true, t, window, cx));
+        }
+
+        let actions = self.render_card_actions(card, has_composer, t, cx);
+
+        div()
+            .pl(px(self.gutter_width()))
+            .pr(px(24.))
+            .py(px(2.))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .max_w(px(CARD_MAX_WIDTH))
+                    .rounded(px(6.))
+                    .overflow_hidden()
+                    .bg(surface)
+                    .border_1()
+                    .border_color(border)
+                    .text_color(t.text)
+                    .when_some(severity_bar, |d, tone| {
+                        d.child(div().w(px(2.)).flex_none().bg(tone))
+                    })
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(6.))
+                            .px(px(12.))
+                            .py(px(8.))
+                            .child(header)
+                            .child(body)
+                            // While a composer is open in the card, it carries the card's actions.
+                            .when(!has_composer, |d| d.child(actions)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// Who, with what model, what kind of note, when: one line, metadata as mono readouts.
+    /// In a narrow pane the line wraps instead of running out of the card.
+    fn render_card_header(card: &Card, t: &Theme, cx: &App) -> Div {
+        let accent = t.player(card.slot);
+        let surface = t.elevated;
+        let (ago, exact) = when(&card.created_at);
         let mut header = h_flex()
             .flex_wrap()
             .gap(px(8.))
@@ -246,14 +300,7 @@ impl FileView {
                 cx,
             ));
         }
-        let severity = match card.severity {
-            Some(Severity::Blocker) => Some(("Blocker", t.error, Icon::AlertTriangle)),
-            Some(Severity::Warning) => Some(("Warning", t.warning, Icon::AlertTriangle)),
-            Some(Severity::Suggestion) => Some(("Suggestion", t.info, Icon::Info)),
-            _ => None,
-        };
-        let severity_bar = severity.as_ref().map(|(_, tone, _)| *tone);
-        if let Some((text, tone, glyph)) = severity {
+        if let Some((text, tone, glyph)) = severity_look(card.severity, t) {
             header = header.child(chip(text, tone, Some(glyph), surface, true, cx));
         }
         header = header.child(div().flex_1()).child(
@@ -262,55 +309,56 @@ impl FileView {
                 .child(readout(ago, cx))
                 .tooltip(move |_, cx| tooltip(exact.clone(), cx)),
         );
+        header
+    }
 
-        let mut body = v_flex().gap(px(8.)).child(markdown(&card.body, cx));
-        for reply in &card.replies {
-            let (name, _) = byline(&reply.actor);
-            let toggle = reply.long.map(|(expanded, lines)| {
-                let key = reply.key.clone();
-                button(
-                    format!("more-{}", reply.key),
-                    if expanded {
-                        "Show less".to_string()
-                    } else {
-                        format!("Show full answer · {lines} lines")
-                    },
-                )
-                .end(if expanded {
-                    Icon::ChevronUp
+    /// A reply in a note's thread; a long answer shows its lead and a way to see the rest.
+    fn render_reply(reply: &ReplyView, t: &Theme, cx: &Context<Self>) -> Div {
+        let (name, _) = byline(&reply.actor);
+        let toggle = reply.long.map(|(expanded, lines)| {
+            let key = reply.key.clone();
+            button(
+                format!("more-{}", reply.key),
+                if expanded {
+                    "Show less".to_string()
                 } else {
-                    Icon::ChevronDown
-                })
-                .build(cx)
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_reply(&key, cx)))
-            });
-            body = body.child(
-                h_flex()
-                    .items_start()
-                    .gap(px(8.))
-                    .pt(px(8.))
-                    .border_t_1()
-                    .border_color(t.border_variant)
-                    .child(avatar(&reply.actor, color_slot(&reply.actor), 16., cx))
-                    .child(
-                        v_flex()
-                            .gap(px(2.))
-                            .min_w_0()
-                            .flex_1()
-                            .child(small(name).font_weight(FontWeight::SEMIBOLD))
-                            .child(markdown(&reply.text, cx))
-                            .children(toggle.map(|b| h_flex().child(b))),
-                    ),
-            );
-        }
-        if let (Some(run), Some(thread)) = (&card.run, &card.thread) {
-            body = body.child(self.render_run(thread, run, t, cx));
-        }
-        if has_composer {
-            body = body.child(self.render_composer(true, t, window, cx));
-        }
+                    format!("Show full answer · {lines} lines")
+                },
+            )
+            .end(if expanded {
+                Icon::ChevronUp
+            } else {
+                Icon::ChevronDown
+            })
+            .build(cx)
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_reply(&key, cx)))
+        });
+        h_flex()
+            .items_start()
+            .gap(px(8.))
+            .pt(px(8.))
+            .border_t_1()
+            .border_color(t.border_variant)
+            .child(avatar(&reply.actor, color_slot(&reply.actor), 16., cx))
+            .child(
+                v_flex()
+                    .gap(px(2.))
+                    .min_w_0()
+                    .flex_1()
+                    .child(small(name).font_weight(FontWeight::SEMIBOLD))
+                    .child(markdown(&reply.text, cx))
+                    .children(toggle.map(|b| h_flex().child(b))),
+            )
+    }
 
-        // One clear action per card: the next step on a walkthrough card, Resolve on a note.
+    /// One clear action per card: the next step on a walkthrough card, Resolve on a note.
+    fn render_card_actions(
+        &self,
+        card: &Card,
+        has_composer: bool,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> Div {
         let mut actions = h_flex().gap(px(4.)).child(div().flex_1());
         let agent = ask::preferred(&self.review.read(cx).state, settings(cx).agent.as_deref());
         if let Some(agent) =
@@ -390,39 +438,7 @@ impl FileView {
                     .on_click(move |_, _, cx| review.update(cx, |r, cx| r.resolve(&id, cx))),
             );
         }
-
-        div()
-            .pl(px(self.gutter_width()))
-            .pr(px(24.))
-            .py(px(2.))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .max_w(px(CARD_MAX_WIDTH))
-                    .rounded(px(6.))
-                    .overflow_hidden()
-                    .bg(surface)
-                    .border_1()
-                    .border_color(border)
-                    .text_color(t.text)
-                    .when_some(severity_bar, |d, tone| {
-                        d.child(div().w(px(2.)).flex_none().bg(tone))
-                    })
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(6.))
-                            .px(px(12.))
-                            .py(px(8.))
-                            .child(header)
-                            .child(body)
-                            // While a composer is open in the card, it carries the card's actions.
-                            .when(!has_composer, |d| d.child(actions)),
-                    ),
-            )
-            .into_any_element()
+        actions
     }
 
     /// A note resolved this session: one quiet line that keeps the decision undoable.
@@ -471,5 +487,15 @@ impl FileView {
                     ),
             )
             .into_any_element()
+    }
+}
+
+/// The word, colour and glyph a note's severity shows; plain notes show none.
+fn severity_look(severity: Option<Severity>, t: &Theme) -> Option<(&'static str, Hsla, Icon)> {
+    match severity {
+        Some(Severity::Blocker) => Some(("Blocker", t.error, Icon::AlertTriangle)),
+        Some(Severity::Warning) => Some(("Warning", t.warning, Icon::AlertTriangle)),
+        Some(Severity::Suggestion) => Some(("Suggestion", t.info, Icon::Info)),
+        _ => None,
     }
 }
