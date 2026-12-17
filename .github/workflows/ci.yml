@@ -65,12 +65,8 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
 
-      - name: Check
-        run: cargo check --workspace --all-targets --all-features
-
-      # The Reviewal crates are linted on Windows too; the old app is only checked there.
-      - name: Clippy (Reviewal crates)
-        run: cargo clippy -p reviewal_core -p reviewal_app --all-targets --all-features -- -D warnings
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
       - name: Test
         run: cargo test --workspace --all-features

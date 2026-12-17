@@ -7,8 +7,7 @@ gaps from the list below and re-measures.
 - **Reference:** `rikuws/reviewal` at `d0e6b72` (Zed v1.32.0 fork plus `reviewal_core`,
   `reviewal_net`, `reviewal_ui`, the TypeScript CLI and the "Instrument" design in `DESIGN.md`).
 - **Rebuild:** `crates/reviewal_core` and `crates/reviewal_app` in this repository. The old Remiss
-  app at the repository root is untouched and still builds; it goes away once the rebuild covers
-  what Reviewal does (see "Decisions").
+  app that was at the repository root was removed in round 13 (see "Decisions").
 - **Rule:** nothing is copied from Zed. `reviewal_core` is our own crate and moved over as is.
   `reviewal_ui` was written against Zed's editor, workspace and component crates, so its behaviour
   is re-implemented here on plain GPUI elements; the copy, the layout numbers and the theme values
@@ -16,7 +15,7 @@ gaps from the list below and re-measures.
 
 ## Score
 
-Round 12 (2026-12-17): **43 of 48 items match, 5 are partial, none is missing.**
+Round 13 (2026-12-17): **44 of 48 items match, 4 are partial, none is missing.**
 Round 6 (2026-12-17): 32 of 48 match, 11 partial, 5 missing.
 Round 5 (2026-12-17): 30 of 48 match, 12 partial, 6 missing.
 Round 4 (2026-12-17): 28 of 48 match, 11 partial, 9 missing.
@@ -43,7 +42,7 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 3 | LocalDelta → Reviewal store migration | ✓ | In the core crate. |
 | 4 | Live reload: event log and git state polled every 700 ms off the main thread | ✓ | Open files also reload when they change on disk. |
 | 5 | Review base: walkthrough start, else merge base with the default branch, else HEAD | ✓ | |
-| 6 | No telemetry, no updater | ◐ | The new app has no network code at all. The old Remiss app still links Sentry until it is removed. |
+| 6 | No telemetry, no updater | ✓ | The app has no network code at all, and nothing in the repository links a telemetry or update library. |
 | 7 | `reviewal` CLI, MCP server, LSP, web viewer, Copilot skills | ✓ | `cli/` moved over without the editor extension for the old fork or the docs about it. |
 | 8 | `reviewal open <path>:<line>` opens the app at a line | ✓ | A second launch hands its request to the running window over a local Unix socket. On Windows each launch opens its own window. |
 
@@ -118,8 +117,8 @@ Status: ✓ match · ◐ partial · ✗ missing.
   editor base: command palette, file finder, find, and a settings file (items 43 and 46 to 48).
   The terminal, the git panel and extensions are left out.
 - **The old Remiss app** (GitHub pull request queues, review briefs, structural diffs) is not part
-  of Reviewal. The plan is to delete it once the rebuild is usable day to day, and to move the
-  pieces worth keeping (the LSP client, the text selection element) into the new app first.
+  of Reviewal. It was removed on 2026-12-17, with its Sentry and updater dependencies, its
+  packaging scripts and its release workflows; the owner chose that on the same day.
 - **Names:** the new crates and the binary are already called `reviewal`. Renaming the repository
   is Riku's to do at the end.
 
