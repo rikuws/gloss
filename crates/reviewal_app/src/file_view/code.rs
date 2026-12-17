@@ -256,6 +256,9 @@ impl FileView {
         at: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
+        if self.menu.is_some() {
+            return;
+        }
         if let Some(hover) = &mut self.hover {
             if hover.line == line && over.is_some_and(|col| hover.word.contains(&col)) {
                 hover._close = None;
@@ -364,7 +367,8 @@ impl FileView {
     }
 
     pub(super) fn render_hover(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let hover = self.hover.as_ref()?;
+        // The menu is what the reviewer asked for; nothing covers it.
+        let hover = self.hover.as_ref().filter(|_| self.menu.is_none())?;
         let (problems, text) = (&hover.problems, &hover.text);
         let mut body = v_flex().gap(px(8.));
         for (level, message) in problems {

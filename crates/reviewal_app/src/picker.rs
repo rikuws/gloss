@@ -1,14 +1,17 @@
 //! The centred pick-one-of-many modal behind the file finder and the command palette.
 
+use crate::file_view::find::FindOptions;
 use crate::input::{InputEvent, TextInput};
 use crate::theme::{readable, theme, NON_TEXT_MIN};
-use crate::ui::{h_flex, readout, small, v_flex};
+use crate::ui::{h_flex, readout, small, tooltip, v_flex};
 use gpui::prelude::*;
 use gpui::{
     div, px, uniform_list, App, Context, Entity, EventEmitter, FocusHandle, Focusable,
     KeyDownEvent, MouseButton, ScrollStrategy, SharedString, Subscription, Task,
     UniformListScrollHandle, Window,
 };
+use std::cell::Cell;
+use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PickerItem {
@@ -88,6 +91,8 @@ pub type Source = Box<dyn Fn(String, &mut App) -> Task<Vec<PickerItem>>>;
 
 pub struct Picker {
     source: Option<Source>,
+    /// Toggles beside the query (find in project); the source reads them when asked.
+    options: Option<Rc<Cell<FindOptions>>>,
     pending: Option<Task<()>>,
     input: Entity<TextInput>,
     items: Vec<PickerItem>,
@@ -125,6 +130,7 @@ impl Picker {
             );
         Self {
             source: None,
+            options: None,
             pending: None,
             input,
             shown: (0..items.len()).collect(),
@@ -139,6 +145,86 @@ impl Picker {
     pub fn with_source(mut self, source: Source) -> Self {
         self.source = Some(source);
         self
+    }
+
+    /// Show match case, whole word and regular expression toggles that flip `options`.
+    pub fn with_options(mut self, options: Rc<Cell<FindOptions>>) -> Self {
+        self.options = Some(options);
+        self
+    }
+
+    fn render_toggles(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let options = self.options.as_ref()?.get();
+        let t = theme(cx).clone();
+        let toggle = |id: &'static str,
+                      text: &'static str,
+                      hint: &'static str,
+                      on: bool,
+                      flip: fn(&mut FindOptions),
+                      cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .h(px(24.))
+                .min_w(px(26.))
+                .px(px(5.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(if on {
+                    readable(t.border_focused, t.elevated, NON_TEXT_MIN)
+                } else {
+                    gpui::transparent_black()
+                })
+                .when(on, |d| d.bg(t.selected))
+                .hover(|d| d.bg(t.hover))
+                .cursor_pointer()
+                .font_family(t.mono_font.clone())
+                .text_size(px(12.))
+                .text_color(if on { t.text } else { t.muted })
+                .child(text)
+                .tooltip(move |_, cx| tooltip(hint, cx))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(options) = &this.options {
+                        let mut now = options.get();
+                        flip(&mut now);
+                        options.set(now);
+                    }
+                    // Typing carries on in the field after a click on a toggle.
+                    window.focus(&this.input.focus_handle(cx));
+                    this.query_changed(cx);
+                }))
+        };
+        Some(
+            h_flex()
+                .flex_none()
+                .gap(px(2.))
+                .child(toggle(
+                    "picker-case",
+                    "Aa",
+                    "Match case",
+                    options.case_sensitive,
+                    |o| o.case_sensitive = !o.case_sensitive,
+                    cx,
+                ))
+                .child(toggle(
+                    "picker-word",
+                    "ab",
+                    "Match whole words",
+                    options.whole_word,
+                    |o| o.whole_word = !o.whole_word,
+                    cx,
+                ))
+                .child(toggle(
+                    "picker-regex",
+                    ".*",
+                    "Regular expression",
+                    options.regex,
+                    |o| o.regex = !o.regex,
+                    cx,
+                )),
+        )
     }
 
     fn query_changed(&mut self, cx: &mut Context<Self>) {
@@ -213,12 +299,14 @@ impl Render for Picker {
             .capture_key_down(cx.listener(Self::key_down))
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(PickerEvent::Dismiss)))
             .child(
-                div()
+                h_flex()
                     .px(px(12.))
                     .py(px(9.))
+                    .gap(px(8.))
                     .border_b_1()
                     .border_color(t.border_variant)
-                    .child(self.input.clone()),
+                    .child(div().flex_1().min_w_0().child(self.input.clone()))
+                    .children(self.render_toggles(cx)),
             )
             .child(if count == 0 {
                 div()

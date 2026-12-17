@@ -194,6 +194,14 @@ impl FileView {
                 })),
             )
             .child(
+                item("menu-history", "File History".into(), None).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        close(this, cx);
+                        window.dispatch_action(Box::new(crate::workspace::FileHistory), cx);
+                    },
+                )),
+            )
+            .child(
                 item(
                     "menu-reveal",
                     if cfg!(target_os = "macos") {

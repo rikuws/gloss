@@ -9,6 +9,7 @@
 
 mod agent_run;
 mod ask;
+mod file_icon;
 mod file_view;
 mod git;
 mod input;
@@ -226,6 +227,7 @@ fn menus() -> Vec<Menu> {
                 MenuItem::action("Go to Definition", file_view::GoToDefinition),
                 MenuItem::action("Find All References", file_view::FindReferences),
                 MenuItem::action("Show Problems", ws::ShowProblems),
+                MenuItem::action("File History", ws::FileHistory),
                 MenuItem::separator(),
                 MenuItem::action("Next Tab", ws::NextTab),
                 MenuItem::action("Previous Tab", ws::PreviousTab),

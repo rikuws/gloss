@@ -4,6 +4,7 @@
 //! letter finds exactly that. The files are the ones git knows (tracked, or new and not
 //! ignored), read from the working tree.
 
+use crate::file_view::find::{matcher, FindOptions};
 use std::path::Path;
 
 /// Enough to choose from; more is a sign the query should be longer.
@@ -27,12 +28,17 @@ pub fn search(
     root: &Path,
     files: &[String],
     query: &str,
+    options: FindOptions,
     cancelled: &dyn Fn() -> bool,
 ) -> Vec<Hit> {
     let mut hits = Vec::new();
     if query.trim().is_empty() {
         return hits;
     }
+    // A pattern that does not parse (yet: it is being typed) finds nothing.
+    let Ok(pattern) = matcher(query, options) else {
+        return hits;
+    };
     for path in files {
         if cancelled() || hits.len() >= MAX_HITS {
             break;
@@ -49,7 +55,7 @@ pub fn search(
             continue;
         }
         let text = String::from_utf8_lossy(&bytes);
-        search_text(path, &text, query, &mut hits);
+        search_text(path, &text, &pattern, &mut hits);
     }
     hits.truncate(MAX_HITS);
     hits
@@ -86,19 +92,9 @@ pub fn lines(root: &Path, places: &[(String, u32)]) -> Vec<Hit> {
         .collect()
 }
 
-fn search_text(path: &str, text: &str, query: &str, hits: &mut Vec<Hit>) {
-    let exact = query.chars().any(char::is_uppercase);
-    let needle = if exact {
-        query.to_string()
-    } else {
-        query.to_lowercase()
-    };
+fn search_text(path: &str, text: &str, pattern: &regex::Regex, hits: &mut Vec<Hit>) {
     for (ix, line) in text.lines().enumerate() {
-        let found = if exact {
-            line.contains(&needle)
-        } else {
-            line.to_lowercase().contains(&needle)
-        };
+        let found = pattern.find_iter(line).any(|m| !m.is_empty());
         if found {
             hits.push(Hit {
                 path: path.to_string(),
@@ -117,19 +113,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn finds_lines_with_smart_case() {
-        let text = "const Mac = 1;\n  let mac = Mac;\nnone\r\n";
-        let find = |query| {
+    fn finds_lines_under_each_option() {
+        let text = "const Mac = 1;\n  let mac = Mac;\nmachine\r\n";
+        let find = |query, options| {
             let mut hits = Vec::new();
-            search_text("a.ts", text, query, &mut hits);
+            search_text("a.ts", text, &matcher(query, options).unwrap(), &mut hits);
             hits.iter().map(|h| h.line).collect::<Vec<_>>()
         };
-        assert_eq!(find("mac"), vec![1, 2]);
-        assert_eq!(find("Mac"), vec![1, 2]);
-        assert_eq!(find("let mac"), vec![2]);
-        assert_eq!(find("MAC"), Vec::<u32>::new());
+        let plain = FindOptions::default();
+        assert_eq!(find("mac", plain), vec![1, 2, 3]);
+        assert_eq!(find("let mac", plain), vec![2]);
+        let case = FindOptions {
+            case_sensitive: true,
+            ..plain
+        };
+        assert_eq!(find("Mac", case), vec![1, 2]);
+        let word = FindOptions {
+            whole_word: true,
+            ..plain
+        };
+        assert_eq!(find("mac", word), vec![1, 2]);
+        let regex = FindOptions {
+            regex: true,
+            ..plain
+        };
+        assert_eq!(find("^mac", regex), vec![3]);
+        assert_eq!(
+            find("x*", regex),
+            Vec::<u32>::new(),
+            "empty matches do not count"
+        );
         let mut hits = Vec::new();
-        search_text("a.ts", text, "let", &mut hits);
+        search_text("a.ts", text, &matcher("let", plain).unwrap(), &mut hits);
         assert_eq!(hits[0].text, "let mac = Mac;", "shown without indentation");
     }
 
@@ -140,7 +155,7 @@ mod tests {
         std::fs::write(dir.join("src/a.ts"), "one\ntwo needle\n").unwrap();
         std::fs::write(dir.join("b.bin"), b"needle\0").unwrap();
         let files = ["src/a.ts", "b.bin", "gone.ts"].map(String::from).to_vec();
-        let hits = search(&dir, &files, "needle", &|| false);
+        let hits = search(&dir, &files, "needle", FindOptions::default(), &|| false);
         assert_eq!(
             hits,
             vec![Hit {
@@ -149,8 +164,8 @@ mod tests {
                 text: "two needle".into()
             }]
         );
-        assert!(search(&dir, &files, "needle", &|| true).is_empty());
-        assert!(search(&dir, &files, "  ", &|| false).is_empty());
+        assert!(search(&dir, &files, "needle", FindOptions::default(), &|| true).is_empty());
+        assert!(search(&dir, &files, "  ", FindOptions::default(), &|| false).is_empty());
         let places = [("src/a.ts".to_string(), 2), ("gone.ts".to_string(), 1)];
         let found = lines(&dir, &places);
         assert_eq!(found[0].text, "two needle");

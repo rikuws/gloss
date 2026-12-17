@@ -3,6 +3,8 @@
 //! folder), ←/→ collapse and expand; the selected row carries a focus ring while the panel has
 //! focus. F switches the tree between changed files and every file.
 
+mod scrollbar;
+
 use crate::review::{byline, color_slot, when, RepoReview, StepRef};
 use crate::theme::{readable, theme, NON_TEXT_MIN, TEXT_MIN};
 use crate::tree::{self, TreeRow};
@@ -13,7 +15,7 @@ use crate::ui::{
 use gpui::prelude::*;
 use gpui::{
     actions, div, px, relative, uniform_list, AnyElement, App, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, Hsla, ScrollStrategy, Subscription,
+    FocusHandle, Focusable, FontWeight, Hsla, Pixels, ScrollStrategy, Subscription,
     UniformListScrollHandle, Window,
 };
 use std::collections::{HashMap, HashSet};
@@ -61,6 +63,8 @@ pub struct ReviewPanel {
     rows_key: Option<(u64, u64)>,
     expanded_generation: u64,
     tree_scroll: UniformListScrollHandle,
+    /// A drag of the tree's scrollbar thumb: where the pointer and the offset started.
+    tree_drag: Option<(Pixels, Pixels)>,
     /// Keyboard selection over [steps, tree rows] in that order.
     selected: Option<usize>,
     /// Navigable items as of the last render, used by the key handlers.
@@ -93,6 +97,7 @@ impl ReviewPanel {
             rows_key: None,
             expanded_generation: 0,
             tree_scroll: UniformListScrollHandle::new(),
+            tree_drag: None,
             selected: None,
             nav: Vec::new(),
             _subscriptions: subscriptions,
@@ -239,7 +244,7 @@ impl ReviewPanel {
             let glyph = match (row.is_dir, row.expanded) {
                 (true, true) => Icon::FolderOpen,
                 (true, false) => Icon::Folder,
-                _ => Icon::File,
+                _ => crate::file_icon::file_icon(&row.name),
             };
             let hover = t.hover;
             let path = row.path.clone();
@@ -332,34 +337,6 @@ impl ReviewPanel {
             out.push(el.into_any_element());
         }
         out
-    }
-}
-
-impl ReviewPanel {
-    /// A thumb for the file tree when it is longer than its space. It shows the position;
-    /// scrolling is by wheel and keys.
-    fn render_tree_scrollbar(&self, t: &crate::theme::Theme) -> Option<impl IntoElement> {
-        let handle = self.tree_scroll.0.borrow().base_handle.clone();
-        let viewport = handle.bounds().size.height;
-        let max = handle.max_offset().height;
-        if viewport <= px(0.) || max <= px(0.) {
-            return None;
-        }
-        let offset = handle.offset().y.abs().min(max);
-        let thumb = (viewport * (viewport / (viewport + max)))
-            .max(px(28.))
-            .min(viewport);
-        let top = (viewport - thumb) * (offset / max);
-        Some(
-            div()
-                .absolute()
-                .top(top)
-                .right(px(2.))
-                .w(px(6.))
-                .h(thumb)
-                .rounded(px(3.))
-                .bg(t.muted.opacity(0.25)),
-        )
     }
 }
 
@@ -626,6 +603,7 @@ impl Render for ReviewPanel {
             .text_color(t.text)
             .track_focus(&self.focus)
             .key_context("ReviewPanel")
+            .on_mouse_move(cx.listener(|this, event, _, cx| this.tree_scrollbar_dragged(event, cx)))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.move_selection(1, cx)))
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.move_selection(-1, cx)))
             .on_action(cx.listener(|this, _: &SelectFirst, _, cx| this.set_selected(Some(0), cx)))
@@ -698,7 +676,7 @@ impl Render for ReviewPanel {
                         .pb(px(16.))
                         .track_scroll(self.tree_scroll.clone()),
                     )
-                    .children(self.render_tree_scrollbar(&t)),
+                    .children(self.render_tree_scrollbar(&t, cx)),
             )
     }
 }

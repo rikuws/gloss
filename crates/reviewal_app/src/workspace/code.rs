@@ -2,9 +2,11 @@
 //! names, the problems in the status bar, and trusting a folder out of Restricted Mode.
 
 use super::*;
+use crate::file_view::blame::commit_link;
 use crate::lsp::types::Location;
 
 const NOTICE_FOR: Duration = Duration::from_secs(4);
+const HISTORY_LIMIT: usize = 200;
 
 impl Workspace {
     pub(super) fn file_view_event(
@@ -109,6 +111,72 @@ impl Workspace {
             .collect();
         let hits = Rc::new(RefCell::new(hits));
         self.open_modal(ModalKind::Search(hits), title, items, None, window, cx);
+    }
+
+    /// The commits that changed the open file, newest first, to choose from.
+    pub(super) fn file_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(review), Some(tab)) = (&self.review, self.active.and_then(|a| self.tabs.get(a)))
+        else {
+            return;
+        };
+        let (root, path) = (review.read(cx).root.clone(), tab.path.clone());
+        self.places_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let (commits, remote) = cx
+                .background_executor()
+                .spawn(async move {
+                    let remote = git::git(&root, &["remote", "get-url", "origin"]);
+                    (git::history(&root, &path, HISTORY_LIMIT), remote)
+                })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                if commits.is_empty() {
+                    return this.say("No commits touch this file yet".into(), cx);
+                }
+                let items = commits
+                    .iter()
+                    .map(|commit| PickerItem {
+                        label: commit.summary.clone().into(),
+                        detail: format!(
+                            "{} · {}",
+                            commit.author,
+                            crate::review::ago(commit.time * 1000)
+                        )
+                        .into(),
+                        key: commit.sha.chars().take(7).collect::<String>().into(),
+                    })
+                    .collect();
+                let commits = commits
+                    .into_iter()
+                    .map(|commit| {
+                        let link = remote
+                            .as_deref()
+                            .and_then(|remote| commit_link(remote, &commit.sha));
+                        (commit.sha, link)
+                    })
+                    .collect();
+                this.open_modal(
+                    ModalKind::Commits(commits),
+                    "File history",
+                    items,
+                    None,
+                    window,
+                    cx,
+                );
+            })
+            .ok();
+        }));
+    }
+
+    /// Show a commit on its host; with no known host, put its sha on the clipboard.
+    pub(super) fn open_commit(&mut self, sha: &str, link: Option<&str>, cx: &mut Context<Self>) {
+        match link {
+            Some(link) => cx.open_url(link),
+            None => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(sha.to_string()));
+                let short: String = sha.chars().take(7).collect();
+                self.say(format!("No remote to open; copied {short}"), cx);
+            }
+        }
     }
 
     /// Every problem the language servers reported, to choose from.

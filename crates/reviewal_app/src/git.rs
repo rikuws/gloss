@@ -58,6 +58,36 @@ pub fn blame(root: &Path, path: &str) -> Vec<Option<Arc<Commit>>> {
         .unwrap_or_default()
 }
 
+/// The commits that changed `path`, newest first, following renames. At most `limit`.
+pub fn history(root: &Path, path: &str, limit: usize) -> Vec<Commit> {
+    let count = format!("-n{limit}");
+    let args = [
+        "log",
+        "--follow",
+        count.as_str(),
+        "--format=%H%x1f%an%x1f%at%x1f%s",
+        "--",
+        path,
+    ];
+    git(root, &args)
+        .map(|out| parse_history(&out))
+        .unwrap_or_default()
+}
+
+fn parse_history(out: &str) -> Vec<Commit> {
+    out.lines()
+        .filter_map(|line| {
+            let mut fields = line.splitn(4, '\u{1f}');
+            Some(Commit {
+                sha: fields.next().filter(|sha| !sha.is_empty())?.to_string(),
+                author: fields.next()?.to_string(),
+                time: fields.next()?.parse().ok()?,
+                summary: fields.next().unwrap_or("").to_string(),
+            })
+        })
+        .collect()
+}
+
 /// Porcelain blame: a header per line ("<sha> <old line> <new line> [<count>]"), the commit's
 /// fields the first time it appears, then the line itself after a tab.
 fn parse_blame(out: &str) -> Vec<Option<Arc<Commit>>> {
@@ -343,6 +373,17 @@ pub fn show(root: &Path, rev: &str, path: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reads_a_file_history() {
+        let out = "abc123\u{1f}Ada\u{1f}1700000000\u{1f}Fix: the thing\nnot a commit\ndef456\u{1f}Bo\u{1f}1690000000\u{1f}\n";
+        let commits = parse_history(out);
+        assert_eq!(commits.len(), 2);
+        assert_eq!(commits[0].sha, "abc123");
+        assert_eq!(commits[0].summary, "Fix: the thing");
+        assert_eq!(commits[1].author, "Bo");
+        assert_eq!(commits[1].summary, "");
+    }
+
     #[test]
     fn reads_porcelain_blame() {
         let a = "a".repeat(40);

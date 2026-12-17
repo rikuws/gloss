@@ -34,10 +34,10 @@ use std::ops::Range;
 use std::time::{Duration, SystemTime};
 
 mod asking;
-mod blame;
+pub(crate) mod blame;
 mod cards;
 mod code;
-mod find;
+pub(crate) mod find;
 mod menu;
 mod scrollbar;
 mod selection;
@@ -1334,6 +1334,7 @@ impl FileView {
                         this.set_cursor(pos);
                     }
                     this.menu = Some(event.position);
+                    this.end_hover();
                     cx.notify();
                 }),
             )

@@ -5,6 +5,7 @@
 //!  - status bar: open notes and severities, the agent that is answering, and the keys that move
 //!    a review along
 
+use crate::file_view::find::FindOptions;
 use crate::file_view::{FileView, FileViewEvent};
 use crate::git;
 use crate::launch::Request;
@@ -24,7 +25,7 @@ use gpui::{
     PathPromptOptions, SharedString, Subscription, Task, Window, WindowControlArea,
 };
 use reviewal_core::{resolve_anchor, schema::Severity, PreparedText};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -61,6 +62,8 @@ actions!(
         ShowProblems,
         /// Let language servers run for this folder.
         TrustFolder,
+        /// List the commits that changed the open file.
+        FileHistory,
         /// Minimize the window.
         Minimize,
         /// Zoom the window.
@@ -78,6 +81,8 @@ enum ModalKind {
     Commands(Vec<Box<dyn Action>>),
     /// Find in project: the hits behind the items the picker shows now.
     Search(Rc<RefCell<Vec<Hit>>>),
+    /// File history: each commit's sha and, when the remote is a known host, its web page.
+    Commits(Vec<(String, Option<String>)>),
 }
 
 struct Modal {
@@ -141,6 +146,7 @@ fn commands() -> Vec<(&'static str, String, Box<dyn Action>)> {
             Box::new(ShowProblems),
         ),
         command("workspace: trust folder", plain(""), Box::new(TrustFolder)),
+        command("git: file history", plain(""), Box::new(FileHistory)),
         command("editor: copy", key("C"), Box::new(fv::Copy)),
         command("editor: copy path", plain(""), Box::new(fv::CopyPath)),
         command(
@@ -364,7 +370,7 @@ impl Workspace {
         kind: ModalKind,
         placeholder: &'static str,
         items: Vec<PickerItem>,
-        source: Option<picker::Source>,
+        source: Option<(picker::Source, Rc<Cell<FindOptions>>)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -376,7 +382,7 @@ impl Workspace {
         let picker = cx.new(|cx| {
             let picker = Picker::new(placeholder, items, window, cx);
             match source {
-                Some(source) => picker.with_source(source),
+                Some((source, options)) => picker.with_source(source).with_options(options),
                 None => picker,
             }
         });
@@ -398,6 +404,11 @@ impl Workspace {
                         ModalKind::Commands(mut actions) => {
                             if *ix < actions.len() {
                                 window.dispatch_action(actions.swap_remove(*ix), cx);
+                            }
+                        }
+                        ModalKind::Commits(commits) => {
+                            if let Some((sha, link)) = commits.get(*ix) {
+                                this.open_commit(sha, link.as_deref(), cx);
                             }
                         }
                         ModalKind::Search(hits) => {
@@ -455,12 +466,15 @@ impl Workspace {
         // Each question outdates the one before: a search still running stops at its next file.
         let asked = Arc::new(AtomicU64::new(0));
         let shown = hits.clone();
+        let options: Rc<Cell<FindOptions>> = Rc::default();
+        let chosen = options.clone();
         let source: picker::Source = Box::new(move |query, cx| {
             let (root, files, asked) = (root.clone(), files.clone(), asked.clone());
+            let options = chosen.get();
             let mine = asked.fetch_add(1, Ordering::SeqCst) + 1;
             let search = cx.background_executor().spawn(async move {
                 let outdated = || asked.load(Ordering::SeqCst) != mine;
-                project_search::search(&root, &files, &query, &outdated)
+                project_search::search(&root, &files, &query, options, &outdated)
             });
             let shown = shown.clone();
             cx.spawn(async move |_| {
@@ -481,7 +495,7 @@ impl Workspace {
             ModalKind::Search(hits),
             "Find in project",
             Vec::new(),
-            Some(source),
+            Some((source, options)),
             window,
             cx,
         );
@@ -806,6 +820,8 @@ impl Workspace {
             let name = tab.path.rsplit('/').next().unwrap_or(&tab.path).to_string();
             let path = tab.path.clone();
             let hover = t.hover;
+            let drop_bg = t.selected;
+            let drag_name = SharedString::from(name.clone());
             bar = bar.child(
                 h_flex()
                     .id(("tab", ix))
@@ -820,7 +836,7 @@ impl Workspace {
                     .border_color(t.border_variant)
                     .when(active, |d| d.bg(t.tab_active))
                     .when(!active, |d| d.border_b_1())
-                    .child(icon(Icon::File, 14., t.muted))
+                    .child(icon(crate::file_icon::file_icon(&name), 14., t.muted))
                     .child(
                         label(name)
                             .text_color(if active { t.text } else { t.muted })
@@ -844,6 +860,17 @@ impl Workspace {
                             })),
                     )
                     .tooltip(move |_, cx| tooltip(path.clone(), cx))
+                    .on_drag(
+                        DraggedTab {
+                            ix,
+                            name: drag_name,
+                        },
+                        |tab, _, _, cx| cx.new(|_| tab.clone()),
+                    )
+                    .drag_over::<DraggedTab>(move |d, _, _, _| d.bg(drop_bg))
+                    .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
+                        this.move_tab(dragged.ix, ix, cx);
+                    }))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.active = Some(ix);
                         if let Some(tab) = this.tabs.get(ix) {
@@ -853,13 +880,33 @@ impl Workspace {
                     })),
             );
         }
+        let last = self.tabs.len();
+        let drop_bg = t.selected;
         bar.child(
             div()
                 .flex_1()
                 .h_full()
                 .border_b_1()
-                .border_color(t.border_variant),
+                .border_color(t.border_variant)
+                .drag_over::<DraggedTab>(move |d, _, _, _| d.bg(drop_bg))
+                .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
+                    this.move_tab(dragged.ix, last, cx);
+                })),
         )
+    }
+
+    /// Move the tab at `from` so that it sits where `to` was; `to` may be one past the end.
+    fn move_tab(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        let Some(order) = tab_order(self.tabs.len(), from, to) else {
+            return;
+        };
+        let active = self
+            .active
+            .and_then(|a| order.iter().position(|ix| *ix == a));
+        let mut tabs: Vec<Option<Tab>> = self.tabs.drain(..).map(Some).collect();
+        self.tabs = order.iter().filter_map(|ix| tabs[*ix].take()).collect();
+        self.active = active;
+        cx.notify();
     }
 
     /// The path of the open file, as a quiet line under the tabs.
@@ -1199,6 +1246,9 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &ShowProblems, window, cx| this.show_problems(window, cx)),
             )
+            .on_action(
+                cx.listener(|this, _: &FileHistory, window, cx| this.file_history(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &TrustFolder, _, cx| {
                 let restricted = this
                     .review
@@ -1271,5 +1321,63 @@ impl Render for Workspace {
                 )
             })
             .children(self.render_trust_prompt(cx))
+    }
+}
+
+/// A tab while it is being dragged along the tab bar.
+#[derive(Clone)]
+struct DraggedTab {
+    ix: usize,
+    name: SharedString,
+}
+
+impl Render for DraggedTab {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx).clone();
+        h_flex()
+            .h(px(TAB_BAR_HEIGHT))
+            .px(px(12.))
+            .gap(px(6.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(t.border)
+            .bg(t.elevated)
+            .child(icon(crate::file_icon::file_icon(&self.name), 14., t.muted))
+            .child(label(self.name.clone()).text_color(t.text))
+    }
+}
+
+/// The new order of `len` tabs after the one at `from` is dropped on position `to`
+/// (`to == len` means after the last). `None` when nothing would move.
+fn tab_order(len: usize, from: usize, to: usize) -> Option<Vec<usize>> {
+    if from >= len || to > len {
+        return None;
+    }
+    // Dropped on a tab to its right, it lands after that tab; to its left, before it.
+    let target = if to > from { to.min(len - 1) } else { to };
+    if target == from {
+        return None;
+    }
+    let mut order: Vec<usize> = (0..len).filter(|ix| *ix != from).collect();
+    order.insert(target, from);
+    Some(order)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tab_order;
+
+    #[test]
+    fn a_dropped_tab_takes_the_place_it_was_dropped_on() {
+        assert_eq!(tab_order(4, 0, 2), Some(vec![1, 2, 0, 3]));
+        assert_eq!(tab_order(4, 3, 1), Some(vec![0, 3, 1, 2]));
+        assert_eq!(tab_order(3, 0, 3), Some(vec![1, 2, 0]));
+    }
+
+    #[test]
+    fn a_tab_dropped_where_it_is_does_not_move() {
+        assert_eq!(tab_order(3, 1, 1), None);
+        assert_eq!(tab_order(3, 2, 3), None);
+        assert_eq!(tab_order(3, 5, 0), None);
     }
 }

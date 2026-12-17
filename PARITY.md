@@ -16,7 +16,7 @@ gaps from the list below and re-measures.
 
 ## Score
 
-Round 8 (2026-12-17): **38 of 48 items match, 9 are partial, 1 is missing.**
+Round 9 (2026-12-17): **41 of 48 items match, 7 are partial, none is missing.**
 Round 6 (2026-12-17): 32 of 48 match, 11 partial, 5 missing.
 Round 5 (2026-12-17): 30 of 48 match, 12 partial, 6 missing.
 Round 4 (2026-12-17): 28 of 48 match, 11 partial, 9 missing.
@@ -55,12 +55,12 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 10 | Next drops to outlined while a question is being written | ✓ | |
 | 11 | Status bar: open notes, blockers, warnings, "Claude answering · 12s", key readout | ✓ | |
 | 12 | Diagnostics in the status bar | ✓ | Error and warning counts; a click lists every problem. |
-| 13 | Tabs | ◐ | Preview tabs (italic), close on hover, ⌘W. No reorder, no split panes, no pinned tabs. |
+| 13 | Tabs | ◐ | Preview tabs (italic), close on hover, ⌘W, reorder by dragging. No split panes, no pinned tabs. |
 | 14 | Breadcrumbs | ✓ | Path, then the enclosing symbols when a language server runs. |
 | 15 | Menus: File, Edit, View, Go, Review, Window, Help | ◐ | All seven exist; Window has Minimize and Zoom, Help has the command palette and settings (no telemetry or licence items). Not seen on macOS yet. |
 | 16 | Reviewal Night / Day following the system | ✓ | Same values as `reviewal.json`; `REVIEWAL_THEME` overrides. |
 | 17 | Geist and Geist Mono bundled | ✓ | |
-| 18 | Scrollbars | ◐ | Our own thumb in the file view, draggable, with added, removed and note marks on the track. The review panel shows a thumb that cannot be dragged yet. |
+| 18 | Scrollbars | ✓ | Our own thumbs, draggable in the file view and the file tree; added, removed and note marks on the file view's track. |
 | 19 | Resizable panel, dock left or right | ✓ | Drag the panel's edge (200 to 640 px), double-click for the default. `review_panel.dock` puts it left or right; the dragged width is remembered between launches. |
 | 20 | Restricted-mode notice with "Trust Folder…" | ✓ | Card in the panel and a confirmation; trusted folders are remembered. |
 
@@ -72,7 +72,7 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 22 | Step rows: 20 px badge (done check, current author fill, ahead hairline), title, location | ✓ | |
 | 23 | Files: Changed N \| All switch, "Compared with…" line | ✓ | |
 | 24 | Tree rows: note count, +added, −removed, status letter, dirty-folder dot | ✓ | |
-| 25 | File-type icons | ◐ | One generic file and folder glyph; Reviewal uses Zed's icon theme, which we cannot take. |
+| 25 | File-type icons | ✓ | Our own mapping from names and extensions to Lucide glyphs, in the same quiet tone; not Zed's icon theme, so the shapes differ. |
 | 26 | Keyboard: ↑ ↓ Home End, Enter / Space, ← →, F; focus ring on the selected row | ✓ | |
 
 ### Code view
@@ -94,8 +94,8 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 39 | Composer input | ✓ | Wraps long questions; click, drag, double and triple click, Shift and word keys select; cut, copy, paste. Typing goes through the platform's text input, so dead keys and input methods compose in place (built to the interface, not yet tried with a real input method). No undo. |
 | 40 | ⌥A, ⌥R, ⌥[ and ⌥] | ✓ | |
 | 41 | Character-level cursor and selection, copy | ✓ | Click, drag, double click (word), triple click (line); arrows, ⌥ or Ctrl arrows by word, Home and End, ⌘↑ and ⌘↓, all with Shift to extend; select all; copy keeps the file's tabs. Removed lines cannot be selected. |
-| 42 | Right-click menu: Ask, navigation, Copy, Copy Permalink, File History, Reveal | ◐ | Ask, Go to Definition, Find All References, Copy, Copy Path, Copy Permalink to Line, Find in File, Reveal. Missing: File History. |
-| 43 | Find in file, find in project | ◐ | Find in file (⌘F, Enter and Shift-Enter, match count) with match case, whole word and regular expression toggles. Find in project (⌘⇧F) lists matching lines and opens the one chosen. Missing: a results tab with context, and regex or path filters in project search. |
+| 42 | Right-click menu: Ask, navigation, Copy, Copy Permalink, File History, Reveal | ✓ | Ask, Go to Definition, Find All References, Copy, Copy Path, Copy Permalink to Line, Find in File, File History, Reveal. File History lists the file's commits and opens the chosen one on its host (it does not show the diff in the app). |
+| 43 | Find in file, find in project | ◐ | Find in file (⌘F, Enter and Shift-Enter, match count) and find in project (⌘⇧F), both with match case, whole word and regular expression toggles. Project hits are listed with their line and open on Enter. Missing: a results tab with context, and path filters. |
 | 44 | Soft wrap and horizontal scrolling for long lines | ✓ | Shift-wheel or a sideways swipe scrolls long lines; `soft_wrap: "editor_width"` wraps them instead. |
 
 ### Essentials
@@ -110,7 +110,7 @@ Status: ✓ match · ◐ partial · ✗ missing.
 
 | # | Reviewal | Status | Notes |
 | --- | --- | --- | --- |
-| 45 | App icon (the reticle), signed bundle, DMG release from the Mac | ✗ | Scripts are ours and can move over; they need the Mac. |
+| 45 | App icon (the reticle), signed bundle, DMG release from the Mac | ◐ | `scripts/bundle-reviewal`, `scripts/release-reviewal`, the icon script and its icons are here, pointed at this crate (see `crates/reviewal_app/RELEASING.md`). Not run on a Mac yet. |
 
 ## Decisions
 

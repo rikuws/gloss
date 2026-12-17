@@ -15,7 +15,7 @@ pub(super) struct FindBar {
 
 /// The find bar's toggles. All off: plain text, any case.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct FindOptions {
+pub(crate) struct FindOptions {
     pub case_sensitive: bool,
     pub whole_word: bool,
     pub regex: bool,
@@ -37,6 +37,23 @@ impl FindBar {
     }
 }
 
+/// The pattern `query` stands for under `options`. `Err` when it is a regular expression
+/// that does not parse.
+pub(crate) fn matcher(query: &str, options: FindOptions) -> Result<regex::Regex, regex::Error> {
+    let mut pattern = if options.regex {
+        query.to_string()
+    } else {
+        regex::escape(query)
+    };
+    if options.whole_word {
+        pattern = format!(r"\b(?:{pattern})\b");
+    }
+    regex::RegexBuilder::new(&pattern)
+        .case_insensitive(!options.case_sensitive)
+        .size_limit(1 << 20)
+        .build()
+}
+
 /// Matches of `query` in `lines`, as byte ranges of each line. `Err` when the query is a
 /// regular expression that does not parse. Empty matches (`x*`) are skipped.
 pub(super) fn find_matches(
@@ -48,18 +65,7 @@ pub(super) fn find_matches(
     if query.is_empty() {
         return Ok(out);
     }
-    let mut pattern = if options.regex {
-        query.to_string()
-    } else {
-        regex::escape(query)
-    };
-    if options.whole_word {
-        pattern = format!(r"\b(?:{pattern})\b");
-    }
-    let re = regex::RegexBuilder::new(&pattern)
-        .case_insensitive(!options.case_sensitive)
-        .size_limit(1 << 20)
-        .build()?;
+    let re = matcher(query, options)?;
     for (ix, line) in lines.iter().enumerate() {
         out.extend(
             re.find_iter(line)
