@@ -327,15 +327,6 @@ fn tab_order(len: usize, from: usize, to: usize) -> Option<Vec<usize>> {
     Some(order)
 }
 
-/// A key with this platform's command modifier, as menus show it.
-fn key_label(key: &str) -> String {
-    if cfg!(target_os = "macos") {
-        format!("⌘{key}")
-    } else {
-        format!("Ctrl-{key}")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::tab_order;

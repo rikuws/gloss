@@ -157,7 +157,7 @@ pub struct ButtonSpec {
     pub style: ButtonStyle,
     pub start: Option<Icon>,
     pub end: Option<Icon>,
-    pub key: Option<&'static str>,
+    pub key: Option<SharedString>,
     pub tooltip: Option<SharedString>,
 }
 
@@ -186,8 +186,8 @@ impl ButtonSpec {
         self.end = Some(icon);
         self
     }
-    pub fn key(mut self, key: &'static str) -> Self {
-        self.key = Some(key);
+    pub fn key(mut self, key: impl Into<SharedString>) -> Self {
+        self.key = Some(key.into());
         self
     }
     pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
@@ -299,6 +299,15 @@ impl Render for TooltipView {
                 .text_color(t.text)
                 .child(self.0.clone()),
         )
+    }
+}
+
+/// A key with this platform's command modifier, as menus and buttons show it: ⌘C or Ctrl-C.
+pub fn key_label(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("⌘{key}")
+    } else {
+        format!("Ctrl-{key}")
     }
 }
 

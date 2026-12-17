@@ -75,7 +75,7 @@ impl FileView {
         let multi = self.selected_lines().is_some_and(|(a, b)| a != b);
         let agent = ask::preferred(&self.review.read(cx).state, settings(cx).agent.as_deref());
         let hover = t.hover;
-        let item = |id: &'static str, text: String, key: Option<&'static str>| {
+        let item = |id: &'static str, text: String, key: Option<String>| {
             h_flex()
                 .id(id)
                 .h(px(26.))
@@ -113,7 +113,7 @@ impl FileView {
                     item(
                         "menu-ask",
                         format!("Ask {} About {what}", agent.kind.label()),
-                        Some("⌥A"),
+                        Some("⌥A".into()),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         close(this, cx);
@@ -125,18 +125,21 @@ impl FileView {
         if self.has_intel(cx) {
             menu = menu
                 .child(
-                    item("menu-definition", "Go to Definition".into(), Some("F12")).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            close(this, cx);
-                            this.go_to_definition(cx);
-                        }),
-                    ),
+                    item(
+                        "menu-definition",
+                        "Go to Definition".into(),
+                        Some("F12".into()),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        close(this, cx);
+                        this.go_to_definition(cx);
+                    })),
                 )
                 .child(
                     item(
                         "menu-references",
                         "Find All References".into(),
-                        Some("⇧F12"),
+                        Some("⇧F12".into()),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         close(this, cx);
@@ -147,19 +150,12 @@ impl FileView {
         }
         let menu = menu
             .child(
-                item(
-                    "menu-copy",
-                    "Copy".into(),
-                    Some(if cfg!(target_os = "macos") {
-                        "⌘C"
-                    } else {
-                        "Ctrl-C"
-                    }),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    close(this, cx);
-                    this.copy(cx);
-                })),
+                item("menu-copy", "Copy".into(), Some(key_label("C"))).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        close(this, cx);
+                        this.copy(cx);
+                    },
+                )),
             )
             .child(
                 item("menu-copy-path", "Copy Path".into(), None).on_click(cx.listener(
@@ -179,19 +175,12 @@ impl FileView {
             )
             .child(separator())
             .child(
-                item(
-                    "menu-find",
-                    "Find in File".into(),
-                    Some(if cfg!(target_os = "macos") {
-                        "⌘F"
-                    } else {
-                        "Ctrl-F"
+                item("menu-find", "Find in File".into(), Some(key_label("F"))).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        close(this, cx);
+                        this.open_find(window, cx);
                     }),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    close(this, cx);
-                    this.open_find(window, cx);
-                })),
+                ),
             )
             .child(
                 item("menu-history", "File History".into(), None).on_click(cx.listener(

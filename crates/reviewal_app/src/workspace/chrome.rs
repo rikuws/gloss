@@ -178,11 +178,7 @@ impl Workspace {
                 .child(
                     button("open-folder", "Open…")
                         .style(ButtonStyle::Outlined)
-                        .key(if cfg!(target_os = "macos") {
-                            "⌘O"
-                        } else {
-                            "Ctrl-O"
-                        })
+                        .key(key_label("O"))
                         .build(cx)
                         .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx))),
                 ),

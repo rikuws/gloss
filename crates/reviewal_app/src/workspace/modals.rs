@@ -6,12 +6,7 @@ use super::*;
 /// The commands the palette offers, with the key that already runs each one.
 fn commands() -> Vec<(&'static str, String, Box<dyn Action>)> {
     use crate::file_view as fv;
-    let cmd = if cfg!(target_os = "macos") {
-        "⌘"
-    } else {
-        "Ctrl-"
-    };
-    let key = |k: &str| format!("{cmd}{k}");
+    let key = key_label;
     let plain = |k: &str| k.to_string();
     let command = |label, key, action: Box<dyn Action>| (label, key, action);
     vec![
