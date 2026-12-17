@@ -330,28 +330,7 @@ impl FileView {
                 .ok();
         })
         .detach();
-        // Files change under a review (the agent is still working): look once a second, off the
-        // main thread.
-        let watch = cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_secs(1)).await;
-            let Ok(file) = this.update(cx, |this, cx| this.review.read(cx).root.join(&this.path))
-            else {
-                break;
-            };
-            let stamp = cx
-                .background_executor()
-                .spawn(async move { file_stamp(&file) })
-                .await;
-            let updated = this.update(cx, |this, cx| {
-                if this.stamp != stamp {
-                    this.stamp = stamp;
-                    this.ensure_loaded(cx);
-                }
-            });
-            if updated.is_err() {
-                break;
-            }
-        });
+        let watch = Self::watch_file(cx);
         let stamp = file_stamp(&review.read(cx).root.join(&path));
         let intel = review.read(cx).intel.clone();
         let intel_events = Self::watch_intel(&intel, cx);
@@ -410,6 +389,31 @@ impl FileView {
         });
         this.ensure_loaded(cx);
         this
+    }
+
+    /// Files change under a review (the agent is still working): look once a second, off the
+    /// main thread, and reload when the file was rewritten.
+    fn watch_file(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let Ok(file) = this.update(cx, |this, cx| this.review.read(cx).root.join(&this.path))
+            else {
+                break;
+            };
+            let stamp = cx
+                .background_executor()
+                .spawn(async move { file_stamp(&file) })
+                .await;
+            let updated = this.update(cx, |this, cx| {
+                if this.stamp != stamp {
+                    this.stamp = stamp;
+                    this.ensure_loaded(cx);
+                }
+            });
+            if updated.is_err() {
+                break;
+            }
+        })
     }
 
     /// (Re)load the file when it, the review base or the theme changed.
