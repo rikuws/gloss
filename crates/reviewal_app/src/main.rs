@@ -18,6 +18,7 @@ mod panel;
 mod picker;
 mod review;
 mod settings;
+mod state;
 mod syntax;
 mod theme;
 mod tree;
@@ -164,6 +165,20 @@ fn menus() -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Ask Agent About Selection", ws::AskAgent),
                 MenuItem::action("Resolve Note at Cursor", ws::ResolveNoteAtCursor),
+            ],
+        },
+        Menu {
+            name: "Window".into(),
+            items: vec![
+                MenuItem::action("Minimize", ws::Minimize),
+                MenuItem::action("Zoom", ws::Zoom),
+            ],
+        },
+        Menu {
+            name: "Help".into(),
+            items: vec![
+                MenuItem::action("Command Palette…", ws::CommandPalette),
+                MenuItem::action("Settings…", OpenSettings),
             ],
         },
     ]

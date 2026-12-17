@@ -7,7 +7,18 @@ pub(super) struct FindBar {
     input: Entity<TextInput>,
     matches: Vec<(u32, Range<usize>)>,
     active: usize,
+    options: FindOptions,
+    /// The query is a regular expression that does not parse.
+    invalid: bool,
     _subscription: Subscription,
+}
+
+/// The find bar's toggles. All off: plain text, any case.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct FindOptions {
+    pub case_sensitive: bool,
+    pub whole_word: bool,
+    pub regex: bool,
 }
 
 impl FindBar {
@@ -26,23 +37,37 @@ impl FindBar {
     }
 }
 
-/// Case-insensitive matches of `query` in `lines` (ASCII case folding keeps byte offsets stable).
-pub(super) fn find_matches(lines: &[String], query: &str) -> Vec<(u32, Range<usize>)> {
+/// Matches of `query` in `lines`, as byte ranges of each line. `Err` when the query is a
+/// regular expression that does not parse. Empty matches (`x*`) are skipped.
+pub(super) fn find_matches(
+    lines: &[String],
+    query: &str,
+    options: FindOptions,
+) -> Result<Vec<(u32, Range<usize>)>, regex::Error> {
     let mut out = Vec::new();
     if query.is_empty() {
-        return out;
+        return Ok(out);
     }
-    let needle = query.to_ascii_lowercase();
+    let mut pattern = if options.regex {
+        query.to_string()
+    } else {
+        regex::escape(query)
+    };
+    if options.whole_word {
+        pattern = format!(r"\b(?:{pattern})\b");
+    }
+    let re = regex::RegexBuilder::new(&pattern)
+        .case_insensitive(!options.case_sensitive)
+        .size_limit(1 << 20)
+        .build()?;
     for (ix, line) in lines.iter().enumerate() {
-        let hay = line.to_ascii_lowercase();
-        let mut from = 0usize;
-        while let Some(pos) = hay[from..].find(&needle) {
-            let start = from + pos;
-            out.push((ix as u32 + 1, start..start + needle.len()));
-            from = start + needle.len();
-        }
+        out.extend(
+            re.find_iter(line)
+                .filter(|m| !m.is_empty())
+                .map(|m| (ix as u32 + 1, m.range())),
+        );
     }
-    out
+    Ok(out)
 }
 
 impl FileView {
@@ -67,6 +92,8 @@ impl FileView {
             input,
             matches: Vec::new(),
             active: 0,
+            options: FindOptions::default(),
+            invalid: false,
             _subscription: subscription,
         });
         cx.notify();
@@ -83,7 +110,9 @@ impl FileView {
             return;
         };
         let query = find.input.read(cx).text().to_string();
-        find.matches = find_matches(&doc.lines, &query);
+        let found = find_matches(&doc.lines, &query, find.options);
+        find.invalid = found.is_err();
+        find.matches = found.unwrap_or_default();
         // Start at the first match at or after the cursor line.
         let from = self.selection.map(|(_, head)| head).unwrap_or(1);
         find.active = find
@@ -101,7 +130,9 @@ impl FileView {
         };
         let line = find.matches.get(find.active).map(|(line, _)| *line);
         let query = find.input.read(cx).text().to_string();
-        find.matches = find_matches(&doc.lines, &query);
+        let found = find_matches(&doc.lines, &query, find.options);
+        find.invalid = found.is_err();
+        find.matches = found.unwrap_or_default();
         find.active = line
             .map(|line| find.matches.partition_point(|(l, _)| *l < line))
             .unwrap_or(0)
@@ -139,9 +170,76 @@ impl FileView {
         let find = self.find.as_ref()?;
         let count = match (find.matches.len(), find.input.read(cx).text().is_empty()) {
             (_, true) => String::new(),
+            (_, false) if find.invalid => "Invalid pattern".to_string(),
             (0, false) => "No matches".to_string(),
             (n, false) => format!("{} / {n}", find.active + 1),
         };
+        let options = find.options;
+        // A toggle: mono label, outlined when on.
+        let toggle = |id: &'static str,
+                      text: &'static str,
+                      hint: &'static str,
+                      on: bool,
+                      flip: fn(&mut FindOptions),
+                      cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .h(px(24.))
+                .min_w(px(26.))
+                .px(px(5.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(if on {
+                    readable(t.border_focused, t.editor, NON_TEXT_MIN)
+                } else {
+                    gpui::transparent_black()
+                })
+                .when(on, |d| d.bg(t.selected))
+                .hover(|d| d.bg(t.hover))
+                .cursor_pointer()
+                .font_family(t.mono_font.clone())
+                .text_size(px(12.))
+                .text_color(if on { t.text } else { t.muted })
+                .child(text)
+                .tooltip(move |_, cx| tooltip(hint, cx))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(find) = this.find.as_mut() {
+                        flip(&mut find.options);
+                        // Typing carries on in the field after a click on a toggle.
+                        window.focus(&find.input.focus_handle(cx));
+                    }
+                    this.update_find(cx);
+                }))
+        };
+        let toggles = h_flex()
+            .gap(px(2.))
+            .child(toggle(
+                "find-case",
+                "Aa",
+                "Match case",
+                options.case_sensitive,
+                |o| o.case_sensitive = !o.case_sensitive,
+                cx,
+            ))
+            .child(toggle(
+                "find-word",
+                "ab",
+                "Match whole words",
+                options.whole_word,
+                |o| o.whole_word = !o.whole_word,
+                cx,
+            ))
+            .child(toggle(
+                "find-regex",
+                ".*",
+                "Regular expression",
+                options.regex,
+                |o| o.regex = !o.regex,
+                cx,
+            ));
         Some(
             h_flex()
                 .h(px(36.))
@@ -163,6 +261,7 @@ impl FileView {
                         .border_color(readable(t.border, t.editor, NON_TEXT_MIN))
                         .child(find.input.clone()),
                 )
+                .child(toggles)
                 .child(readout(count, cx))
                 .child(div().flex_1())
                 .child(
@@ -191,12 +290,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn finds_matches_case_insensitively() {
-        let lines: Vec<String> = ["const Mac = mac;", "none", "MAC"]
+    fn finds_matches_with_each_option() {
+        let lines: Vec<String> = ["const Mac = mac;", "none", "MAC machine a.c"]
             .map(String::from)
             .to_vec();
-        let found = find_matches(&lines, "mac");
-        assert_eq!(found, vec![(1, 6..9), (1, 12..15), (3, 0..3)]);
-        assert!(find_matches(&lines, "").is_empty());
+        let find = |q: &str, o: FindOptions| find_matches(&lines, q, o).unwrap();
+        let plain = FindOptions::default();
+        assert_eq!(
+            find("mac", plain),
+            vec![(1, 6..9), (1, 12..15), (3, 0..3), (3, 4..7)]
+        );
+        assert!(find("", plain).is_empty());
+        let case = FindOptions {
+            case_sensitive: true,
+            ..plain
+        };
+        assert_eq!(find("mac", case), vec![(1, 12..15), (3, 4..7)]);
+        let word = FindOptions {
+            whole_word: true,
+            ..plain
+        };
+        assert_eq!(find("mac", word), vec![(1, 6..9), (1, 12..15), (3, 0..3)]);
+        // Plain text: a dot is a dot. As a pattern it matches any character.
+        assert_eq!(find("a.c", plain), vec![(3, 12..15)]);
+        let regex = FindOptions {
+            regex: true,
+            ..plain
+        };
+        assert_eq!(find("a.c", regex), vec![(3, 12..15)]);
+        assert_eq!(find("m.c$", regex), vec![]);
+        assert_eq!(find("^m.c", regex), vec![(3, 0..3)]);
+        assert_eq!(find("m.c;", regex), vec![(1, 12..16)]);
+        assert!(find("x*", regex).is_empty(), "empty matches are skipped");
+        assert!(find_matches(&lines, "(", regex).is_err());
+        assert_eq!(find("(", plain), vec![]);
     }
 }

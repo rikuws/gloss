@@ -36,8 +36,12 @@ pub struct Settings {
     pub ui_font_family: String,
     /// The agent Ask prefers: an actor name such as `claude-code`, `copilot-cli` or `codex`.
     pub agent: Option<String>,
-    /// The review panel's starting width. Dragging its edge changes it for the window only.
+    /// The review panel's width until the reviewer drags its edge (that width is remembered).
     pub panel_width: f32,
+    /// The side of the window the review panel sits on.
+    pub panel_right: bool,
+    /// Wrap long lines at the edge of the file view instead of scrolling sideways.
+    pub soft_wrap: bool,
     /// What was wrong with the file, in words for the status bar. Empty when it loaded cleanly.
     pub problems: Vec<String>,
 }
@@ -51,6 +55,8 @@ impl Default for Settings {
             ui_font_family: UI_FONT.into(),
             agent: None,
             panel_width: DEFAULT_PANEL_WIDTH,
+            panel_right: false,
+            soft_wrap: false,
             problems: Vec::new(),
         }
     }
@@ -79,8 +85,12 @@ pub const TEMPLATE: &str = r#"// Reviewal settings. Changes apply when this file
   // Unset, Ask uses the agent that wrote the review.
   // "agent": "claude-code",
 
-  // The review panel's width in pixels when a window opens.
-  // "review_panel": { "default_width": 300 }
+  // Long lines: "none" scrolls sideways, "editor_width" wraps them.
+  // "soft_wrap": "none",
+
+  // The review panel: which side it sits on ("left" or "right") and its width in pixels
+  // until you drag its edge.
+  // "review_panel": { "dock": "left", "default_width": 300 }
 }
 "#;
 
@@ -214,17 +224,33 @@ pub fn parse(text: &str) -> Settings {
         }
         Some(_) => bad("agent", "\"claude-code\", \"copilot-cli\" or \"codex\""),
     }
+    match map.get("soft_wrap") {
+        None | Some(Value::Null) => {}
+        Some(Value::Bool(wrap)) => settings.soft_wrap = *wrap,
+        Some(Value::String(mode)) if mode == "none" => settings.soft_wrap = false,
+        Some(Value::String(mode)) if mode == "editor_width" => settings.soft_wrap = true,
+        Some(_) => bad("soft_wrap", "\"none\" or \"editor_width\""),
+    }
     match map.get("review_panel") {
         None | Some(Value::Null) => {}
-        Some(Value::Object(panel)) => match panel.get("default_width") {
-            None | Some(Value::Null) => {}
-            Some(width) => match width.as_f64().filter(|w| w.is_finite()) {
-                Some(width) => {
-                    settings.panel_width = (width as f32).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH)
-                }
-                None => bad("review_panel.default_width", "a number"),
-            },
-        },
+        Some(Value::Object(panel)) => {
+            match panel.get("default_width") {
+                None | Some(Value::Null) => {}
+                Some(width) => match width.as_f64().filter(|w| w.is_finite()) {
+                    Some(width) => {
+                        settings.panel_width =
+                            (width as f32).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH)
+                    }
+                    None => bad("review_panel.default_width", "a number"),
+                },
+            }
+            match panel.get("dock") {
+                None | Some(Value::Null) => {}
+                Some(Value::String(side)) if side == "left" => settings.panel_right = false,
+                Some(Value::String(side)) if side == "right" => settings.panel_right = true,
+                Some(_) => bad("review_panel.dock", "\"left\" or \"right\""),
+            }
+        }
         Some(_) => bad("review_panel", "an object"),
     }
     settings.problems = problems;
@@ -354,7 +380,7 @@ mod tests {
               comment */ "buffer_font_size": 13.5,
               "ui_font_family": "Inter",
               "agent": "codex",
-              "review_panel": { "default_width": 360 },
+              "review_panel": { "default_width": 360, "dock": "right" },
               "url": "http://example.com/*not a comment*/",
               "unknown": [1, 2, 3,],
             }"#,
@@ -366,6 +392,14 @@ mod tests {
         assert_eq!(settings.ui_font_family, "Inter");
         assert_eq!(settings.agent.as_deref(), Some("codex"));
         assert_eq!(settings.panel_width, 360.);
+        assert!(settings.panel_right);
+        assert!(parse(r#"{"soft_wrap": "editor_width"}"#).soft_wrap);
+        assert!(!parse(r#"{"soft_wrap": "none"}"#).soft_wrap);
+        assert_eq!(parse(r#"{"soft_wrap": "sometimes"}"#).problems.len(), 1);
+        assert_eq!(
+            parse(r#"{"review_panel": {"dock": "top"}}"#).problems.len(),
+            1
+        );
         assert_eq!(parse(r#"{"theme": "light"}"#).theme, ThemeMode::Day);
     }
 

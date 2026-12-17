@@ -20,9 +20,10 @@ use crate::ui::{
 };
 use gpui::prelude::*;
 use gpui::{
-    actions, anchored, deferred, div, list, px, AnyElement, App, ClipboardItem, Context, Entity,
-    EventEmitter, FocusHandle, Focusable, FontWeight, ListAlignment, ListOffset, ListState,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Subscription, Task, Window,
+    actions, anchored, canvas, deferred, div, list, px, AnyElement, App, ClipboardItem, Context,
+    DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, ListAlignment,
+    ListOffset, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
+    ScrollWheelEvent, Subscription, Task, Window,
 };
 use reviewal_core::{
     blame::Attribution, resolve_anchor, schema::Severity, state::Status, Actor, ActorKind,
@@ -79,6 +80,8 @@ struct Doc {
     hunks: Vec<Hunk>,
     /// Colours of the base version's lines (0-based old line numbers), for removed lines.
     base_colors: Vec<LineColors>,
+    /// Characters in the longest line shown (current or removed), for sideways scrolling.
+    widest: usize,
     /// Word-level changes of small one-for-one hunks: per hunk, per removed line.
     word_removed: Vec<word_diff::LineMarks>,
     /// The same for the lines that replaced them, by 0-based line.
@@ -172,8 +175,10 @@ pub struct FileView {
     /// Author colour slot per line (0-based), for the ribbon.
     ribbons: Vec<Option<usize>>,
     list: ListState,
-    /// (code size, line height) the rows were last laid out with.
-    metrics: (f32, f32),
+    /// (code size, line height, soft wrap) the rows were last laid out with.
+    metrics: (f32, f32, bool),
+    /// How far the code is scrolled sideways, in pixels (always 0 with soft wrap).
+    scroll_x: f32,
     /// (anchor, head) as 1-based line numbers; the head is the cursor line.
     selection: Option<(u32, u32)>,
     dragging: bool,
@@ -293,6 +298,16 @@ fn load(root: std::path::PathBuf, path: String, against: String, dark: bool) -> 
         }
         _ => Vec::new(),
     };
+    let widest = lines
+        .iter()
+        .map(|l| l.chars().count())
+        .chain(
+            hunks
+                .iter()
+                .flat_map(|h| h.removed.iter().map(|l| expand_tabs(l).chars().count())),
+        )
+        .max()
+        .unwrap_or(0);
     let mut word_removed = vec![Vec::new(); hunks.len()];
     let mut word_added = HashMap::new();
     for (ix, h) in hunks.iter().enumerate() {
@@ -320,6 +335,7 @@ fn load(root: std::path::PathBuf, path: String, against: String, dark: bool) -> 
         added,
         hunks,
         base_colors,
+        widest,
         word_removed,
         word_added,
         exists,
@@ -387,7 +403,12 @@ impl FileView {
             marker: None,
             ribbons: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, px(600.)),
-            metrics: (theme(cx).code_size, theme(cx).code_line_height),
+            metrics: (
+                theme(cx).code_size,
+                theme(cx).code_line_height,
+                settings(cx).soft_wrap,
+            ),
+            scroll_x: 0.,
             selection: None,
             dragging: false,
             composer: None,
@@ -839,6 +860,83 @@ impl FileView {
         }
     }
 
+    /// A row of code: one line high, or as tall as its wrapped text.
+    fn code_row(&self, t: &Theme) -> gpui::Div {
+        let row = div()
+            .flex()
+            .flex_row()
+            .w_full()
+            .font_family(t.mono_font.clone())
+            .text_size(px(t.code_size))
+            .line_height(px(t.code_line_height));
+        if self.metrics.2 {
+            row.min_h(px(t.code_line_height))
+        } else {
+            row.items_center().h(px(t.code_line_height))
+        }
+    }
+
+    /// The code beside the gutter. Unwrapped, it is clipped to the view and shifted by the
+    /// sideways scroll; `after` (the blame hint) follows the text. Wrapped, it takes the width
+    /// there is.
+    fn code_cell(&self, text: gpui::StyledText, after: Option<gpui::Div>) -> gpui::Div {
+        if self.metrics.2 {
+            return div()
+                .flex_1()
+                .min_w_0()
+                .pl(px(10.))
+                .child(text)
+                .children(after);
+        }
+        div().flex_1().min_w_0().h_full().overflow_hidden().child(
+            h_flex()
+                .h_full()
+                .flex_none()
+                .ml(px(-self.scroll_x))
+                .child(
+                    div()
+                        .pl(px(10.))
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .child(text),
+                )
+                .children(after),
+        )
+    }
+
+    /// The furthest the code can scroll sideways: the widest line just fits, with a margin.
+    fn max_scroll_x(&self) -> f32 {
+        let Some(doc) = &self.doc else { return 0. };
+        let content = doc.widest as f32 * self.metrics.0 * CHAR_WIDTH_EM + 10. + 48.;
+        let room = f32::from(self.list.viewport_bounds().size.width) - self.gutter_width();
+        (content - room).max(0.)
+    }
+
+    /// A sideways wheel or trackpad movement (or Shift with the wheel) scrolls long lines.
+    /// Returns whether the event was a sideways scroll (and so must not also scroll the list).
+    fn scroll_sideways(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) -> bool {
+        if self.metrics.2 {
+            return false;
+        }
+        let delta = event.delta.pixel_delta(px(self.metrics.1));
+        let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
+        let dx = if event.modifiers.shift && dx == 0. {
+            dy
+        } else {
+            dx
+        };
+        let sideways = event.modifiers.shift || dx.abs() > dy.abs();
+        if dx == 0. || !sideways {
+            return false;
+        }
+        let x = (self.scroll_x - dx).clamp(0., self.max_scroll_x());
+        if x != self.scroll_x {
+            self.scroll_x = x;
+            cx.notify();
+        }
+        true
+    }
+
     fn gutter(
         &self,
         number: Option<u32>,
@@ -848,17 +946,15 @@ impl FileView {
         t: &Theme,
     ) -> gpui::Div {
         let clear = gpui::transparent_black();
-        h_flex()
+        // Stretched to the row, so the ribbon and the diff bar run the full height of a
+        // wrapped line while its number stays on the first line.
+        div()
+            .flex()
+            .flex_row()
             .h_full()
             .flex_none()
             .w(px(self.gutter_width()))
-            .child(
-                div()
-                    .w(px(3.))
-                    .h_full()
-                    .flex_none()
-                    .bg(ribbon.unwrap_or(clear)),
-            )
+            .child(div().w(px(3.)).flex_none().bg(ribbon.unwrap_or(clear)))
             .child(
                 div()
                     .flex_1()
@@ -872,13 +968,7 @@ impl FileView {
                     })
                     .children(number.map(|n| n.to_string())),
             )
-            .child(
-                div()
-                    .w(px(2.))
-                    .h_full()
-                    .flex_none()
-                    .bg(bar.unwrap_or(clear)),
-            )
+            .child(div().w(px(2.)).flex_none().bg(bar.unwrap_or(clear)))
     }
 
     fn render_line(&mut self, n: u32, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -931,36 +1021,23 @@ impl FileView {
                 Some(model) => format!("{} with {model}", a.agent),
                 None => a.agent.clone(),
             });
-        h_flex()
-            .id(("line", n as usize))
-            .h(px(t.code_line_height))
-            .w_full()
-            .bg(bg)
-            .font_family(t.mono_font.clone())
-            .text_size(px(t.code_size))
-            .line_height(px(t.code_line_height))
-            .child(self.gutter(Some(n), ribbon, added.then_some(t.added), is_cursor, t))
-            .child(
-                div()
-                    .pl(px(10.))
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .child(code_line_marked(text, colors, &marks, t)),
-            )
-            .when_some(blame, |d, who| {
-                d.child(
-                    h_flex()
-                        .pl(px(32.))
-                        .gap(px(6.))
-                        .flex_none()
-                        .child(icon(Icon::Sparkle, 12., t.muted))
-                        .child(
-                            small(who)
-                                .font_family(t.ui_font.clone())
-                                .text_color(t.muted),
-                        ),
+        let blame = blame.map(|who| {
+            h_flex()
+                .pl(px(32.))
+                .gap(px(6.))
+                .flex_none()
+                .child(icon(Icon::Sparkle, 12., t.muted))
+                .child(
+                    small(who)
+                        .font_family(t.ui_font.clone())
+                        .text_color(t.muted),
                 )
-            })
+        });
+        self.code_row(t)
+            .id(("line", n as usize))
+            .bg(bg)
+            .child(self.gutter(Some(n), ribbon, added.then_some(t.added), is_cursor, t))
+            .child(self.code_cell(code_line_marked(text, colors, &marks, t), blame))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event, window, cx| {
@@ -1006,21 +1083,10 @@ impl FileView {
             .flatten()
             .map(|r| (r.clone(), t.deleted.opacity(0.32)))
             .collect();
-        h_flex()
-            .h(px(t.code_line_height))
-            .w_full()
+        self.code_row(t)
             .bg(blend(t.deleted.opacity(0.13), t.editor))
-            .font_family(t.mono_font.clone())
-            .text_size(px(t.code_size))
-            .line_height(px(t.code_line_height))
             .child(self.gutter(None, None, Some(t.deleted), false, t))
-            .child(
-                div()
-                    .pl(px(10.))
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .child(code_line_marked(&text, colors, &marks, t)),
-            )
+            .child(self.code_cell(code_line_marked(&text, colors, &marks, t), None))
             .into_any_element()
     }
 
@@ -1056,16 +1122,22 @@ impl FileView {
 }
 
 impl Render for FileView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_loaded(cx);
         let t = theme(cx).clone();
-        let metrics = (t.code_size, t.code_line_height);
+        let view = cx.weak_entity();
+        self.scroll_x = self.scroll_x.min(self.max_scroll_x());
+        let metrics = (t.code_size, t.code_line_height, settings(cx).soft_wrap);
         if metrics != self.metrics {
-            // The list remembers each row's measured height: a new code size needs new ones.
+            // The list remembers each row's measured height: a new code size or wrapping
+            // needs new ones.
             self.metrics = metrics;
+            self.scroll_x = 0.;
             let top = self.list.logical_scroll_top();
             self.list.reset(self.rows.len());
             self.list.scroll_to(top);
+            // The scrollbar reads what the list measured: draw once more after it has.
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
         let shell = v_flex()
             .size_full()
@@ -1114,6 +1186,32 @@ impl Render for FileView {
                     .relative()
                     .flex_1()
                     .min_h_0()
+                    // Sees the wheel before the list does: a sideways scroll stops there.
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, _| {
+                                let view = view.clone();
+                                window.on_mouse_event(
+                                    move |event: &ScrollWheelEvent, phase, _, cx| {
+                                        if phase != DispatchPhase::Capture
+                                            || !bounds.contains(&event.position)
+                                        {
+                                            return;
+                                        }
+                                        let handled = view
+                                            .update(cx, |this, cx| this.scroll_sideways(event, cx))
+                                            .unwrap_or(false);
+                                        if handled {
+                                            cx.stop_propagation();
+                                        }
+                                    },
+                                );
+                            },
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
                     .child(
                         list(
                             self.list.clone(),

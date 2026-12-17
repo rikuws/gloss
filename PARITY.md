@@ -16,7 +16,8 @@ gaps from the list below and re-measures.
 
 ## Score
 
-Round 5 (2026-12-17): **30 of 48 items match, 12 are partial, 6 are missing.**
+Round 6 (2026-12-17): **32 of 48 items match, 11 are partial, 5 are missing.**
+Round 5 (2026-12-17): 30 of 48 match, 12 partial, 6 missing.
 Round 4 (2026-12-17): 28 of 48 match, 11 partial, 9 missing.
 Scope set (2026-12-17): three essentials added, so 26 of 48 match, 11 partial, 11 missing.
 Round 3 (2026-12-17): 26 of 45 match, 11 partial, 8 missing.
@@ -55,11 +56,11 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 12 | Diagnostics in the status bar | ✗ | Needs language servers (item 36). |
 | 13 | Tabs | ◐ | Preview tabs (italic), close on hover, ⌘W. No reorder, no split panes, no pinned tabs. |
 | 14 | Breadcrumbs | ◐ | Path only; no symbol trail. |
-| 15 | Menus: File, Edit, View, Go, Review, Window, Help | ◐ | File, Edit, View, Go, Review exist. Not seen on macOS yet. |
+| 15 | Menus: File, Edit, View, Go, Review, Window, Help | ◐ | All seven exist; Window has Minimize and Zoom, Help has the command palette and settings (no telemetry or licence items). Not seen on macOS yet. |
 | 16 | Reviewal Night / Day following the system | ✓ | Same values as `reviewal.json`; `REVIEWAL_THEME` overrides. |
 | 17 | Geist and Geist Mono bundled | ✓ | |
-| 18 | Scrollbars | ◐ | Our own thumb in the file view, draggable. Missing: the review panel, and diff or note marks on the track. |
-| 19 | Resizable panel, dock left or right | ◐ | Drag the panel's edge (200 to 640 px), double-click for the default; the default is a setting. Missing: docking on the right, and remembering the width between launches. |
+| 18 | Scrollbars | ◐ | Our own thumb in the file view, draggable, with added, removed and note marks on the track. The review panel shows a thumb that cannot be dragged yet. |
+| 19 | Resizable panel, dock left or right | ✓ | Drag the panel's edge (200 to 640 px), double-click for the default. `review_panel.dock` puts it left or right; the dragged width is remembered between launches. |
 | 20 | Restricted-mode notice with "Trust Folder…" | ✗ | Only meaningful with language servers. |
 
 ### Review panel
@@ -93,8 +94,8 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 40 | ⌥A, ⌥R, ⌥[ and ⌥] | ✓ | |
 | 41 | Character-level cursor and selection, copy | ✗ | Selection is by whole lines. |
 | 42 | Right-click menu: Ask, navigation, Copy, Copy Permalink, File History, Reveal | ◐ | Ask, Copy, Copy Path, Copy Permalink to Line, Find in File, Reveal. Missing: Go to Definition and References (need a language server), File History. |
-| 43 | Find in file, find in project | ◐ | Find in file (⌘F, Enter and Shift-Enter, match count), case-insensitive only. Missing: regex and case toggles, find in project. |
-| 44 | Soft wrap and horizontal scrolling for long lines | ✗ | Long lines are clipped. |
+| 43 | Find in file, find in project | ◐ | Find in file (⌘F, Enter and Shift-Enter, match count) with match case, whole word and regular expression toggles. Missing: find in project. |
+| 44 | Soft wrap and horizontal scrolling for long lines | ✓ | Shift-wheel or a sideways swipe scrolls long lines; `soft_wrap: "editor_width"` wraps them instead. |
 
 ### Essentials
 

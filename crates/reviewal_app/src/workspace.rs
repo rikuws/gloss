@@ -48,6 +48,10 @@ actions!(
         FileFinder,
         /// Run a command by name.
         CommandPalette,
+        /// Minimize the window.
+        Minimize,
+        /// Zoom the window.
+        Zoom,
     ]
 );
 
@@ -178,7 +182,8 @@ impl Workspace {
             tabs: Vec::new(),
             active: None,
             panel_open: true,
-            panel_width: settings(cx).panel_width,
+            // Read once per window, at start: a small file next to the app's other state.
+            panel_width: crate::state::panel_width().unwrap_or(settings(cx).panel_width),
             panel_width_default: settings(cx).panel_width,
             resizing_panel: false,
             modal: None,
@@ -829,7 +834,12 @@ impl Workspace {
             .absolute()
             .top_0()
             .bottom_0()
-            .left(px(self.panel_width - 3.))
+            .when(!settings(cx).panel_right, |d| {
+                d.left(px(self.panel_width - 3.))
+            })
+            .when(settings(cx).panel_right, |d| {
+                d.right(px(self.panel_width - 3.))
+            })
             .w(px(6.))
             .cursor_col_resize()
             .occlude()
@@ -841,6 +851,7 @@ impl Workspace {
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
                     if event.click_count >= 2 {
                         this.panel_width = settings(cx).panel_width;
+                        this.remember_panel_width(None, cx);
                     } else {
                         this.resizing_panel = true;
                     }
@@ -853,7 +864,23 @@ impl Workspace {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release_panel_edge))
     }
 
-    fn drag_panel_edge(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+    /// Keep the dragged width for the next launch (`None`: back to the settings default).
+    fn remember_panel_width(&self, width: Option<f32>, cx: &mut Context<Self>) {
+        cx.background_executor()
+            .spawn(async move {
+                if let Err(err) = crate::state::save_panel_width(width) {
+                    log::warn!("could not remember the panel width: {err}");
+                }
+            })
+            .detach();
+    }
+
+    fn drag_panel_edge(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.resizing_panel {
             return;
         }
@@ -862,7 +889,13 @@ impl Workspace {
             cx.notify();
             return;
         }
-        let width = f32::from(event.position.x).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
+        let x = f32::from(event.position.x);
+        let from_edge = if settings(cx).panel_right {
+            f32::from(window.viewport_size().width) - x
+        } else {
+            x
+        };
+        let width = from_edge.clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
         if width != self.panel_width {
             self.panel_width = width;
             cx.notify();
@@ -872,6 +905,7 @@ impl Workspace {
     fn release_panel_edge(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.resizing_panel {
             self.resizing_panel = false;
+            self.remember_panel_width(Some(self.panel_width), cx);
             cx.notify();
         }
     }
@@ -963,10 +997,27 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx).clone();
+        let on_right = settings(cx).panel_right;
+        let docked = self.panel.clone().filter(|_| self.panel_open).map(|panel| {
+            div()
+                .w(px(self.panel_width))
+                .h_full()
+                .flex_none()
+                .when(!on_right, |d| d.border_r_1())
+                .when(on_right, |d| d.border_l_1())
+                .border_color(t.border_variant)
+                .child(panel)
+        });
+        let (panel_left, panel_right) = if on_right {
+            (None, docked)
+        } else {
+            (docked, None)
+        };
         let default_width = settings(cx).panel_width;
         if default_width != self.panel_width_default {
             self.panel_width_default = default_width;
             self.panel_width = default_width;
+            self.remember_panel_width(None, cx);
         }
         let active = self
             .active
@@ -1004,6 +1055,8 @@ impl Render for Workspace {
                 }),
             )
             .on_action(cx.listener(|this, _: &Open, window, cx| this.prompt_open(window, cx)))
+            .on_action(|_: &Minimize, window, _| window.minimize_window())
+            .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(
                 cx.listener(|this, _: &FileFinder, window, cx| this.toggle_file_finder(window, cx)),
             )
@@ -1042,21 +1095,9 @@ impl Render for Workspace {
                     .min_h_0()
                     .w_full()
                     .relative()
-                    .when_some(
-                        self.panel.clone().filter(|_| self.panel_open),
-                        |d, panel| {
-                            d.child(
-                                div()
-                                    .w(px(self.panel_width))
-                                    .h_full()
-                                    .flex_none()
-                                    .border_r_1()
-                                    .border_color(t.border_variant)
-                                    .child(panel),
-                            )
-                        },
-                    )
+                    .children(panel_left)
                     .child(centre)
+                    .children(panel_right)
                     // After the centre, so the handle is above the code it overlaps.
                     .when(self.panel.is_some() && self.panel_open, |d| {
                         d.child(self.render_panel_handle(cx))

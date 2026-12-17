@@ -24,7 +24,19 @@ impl FileView {
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        let (top, thumb, _, _) = self.scrollbar_metrics()?;
+        let (top, thumb, viewport, _) = self.scrollbar_metrics()?;
+        let marks = self.track_marks(t).into_iter().map(|(from, to, color)| {
+            let total = self.rows.len().max(1) as f32;
+            let y = viewport * (from as f32 / total);
+            let height = (viewport * ((to - from) as f32 / total)).max(px(2.));
+            div()
+                .absolute()
+                .top(y.min(viewport - px(2.)))
+                .right_0()
+                .w(px(3.))
+                .h(height)
+                .bg(color)
+        });
         let dragging = self.scroll_drag.is_some();
         let color = t.muted.opacity(if dragging { 0.4 } else { 0.25 });
         let hover = t.muted.opacity(0.4);
@@ -35,6 +47,7 @@ impl FileView {
                 .right_0()
                 .bottom_0()
                 .w(px(12.))
+                .children(marks)
                 .child(
                     div()
                         .id("scroll-thumb")
@@ -58,6 +71,36 @@ impl FileView {
                         ),
                 ),
         )
+    }
+
+    /// Where the changes and notes are, along the track: runs of rows as (first, end, colour).
+    /// Placed by row, not by pixel, so a tall card shifts what is below it slightly.
+    fn track_marks(&self, t: &Theme) -> Vec<(usize, usize, gpui::Hsla)> {
+        let Some(doc) = &self.doc else {
+            return Vec::new();
+        };
+        let mut marks: Vec<(usize, usize, gpui::Hsla)> = Vec::new();
+        for (ix, row) in self.rows.iter().enumerate() {
+            let color = match row {
+                Row::Line(n) => {
+                    let added = (*n as usize)
+                        .checked_sub(1)
+                        .and_then(|i| doc.added.get(i))
+                        .copied()
+                        .unwrap_or(false);
+                    added.then_some(t.added)
+                }
+                Row::Removed(..) => Some(t.deleted),
+                Row::Card(card) => self.cards.get(*card).map(|c| t.player(c.slot)),
+                Row::Marker | Row::Composer => None,
+            };
+            let Some(color) = color else { continue };
+            match marks.last_mut() {
+                Some((_, end, last)) if *end == ix && *last == color => *end = ix + 1,
+                _ => marks.push((ix, ix + 1, color)),
+            }
+        }
+        marks
     }
 
     pub(super) fn scrollbar_dragged(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {

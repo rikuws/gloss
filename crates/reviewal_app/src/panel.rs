@@ -328,6 +328,34 @@ impl ReviewPanel {
     }
 }
 
+impl ReviewPanel {
+    /// A thumb for the file tree when it is longer than its space. It shows the position;
+    /// scrolling is by wheel and keys.
+    fn render_tree_scrollbar(&self, t: &crate::theme::Theme) -> Option<impl IntoElement> {
+        let handle = self.tree_scroll.0.borrow().base_handle.clone();
+        let viewport = handle.bounds().size.height;
+        let max = handle.max_offset().height;
+        if viewport <= px(0.) || max <= px(0.) {
+            return None;
+        }
+        let offset = handle.offset().y.abs().min(max);
+        let thumb = (viewport * (viewport / (viewport + max)))
+            .max(px(28.))
+            .min(viewport);
+        let top = (viewport - thumb) * (offset / max);
+        Some(
+            div()
+                .absolute()
+                .top(top)
+                .right(px(2.))
+                .w(px(6.))
+                .h(thumb)
+                .rounded(px(3.))
+                .bg(t.muted.opacity(0.25)),
+        )
+    }
+}
+
 impl Render for ReviewPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.rebuild_rows(cx);
@@ -603,17 +631,22 @@ impl Render for ReviewPanel {
                 )
             })
             .child(
-                div().flex_1().min_h_0().child(
-                    uniform_list(
-                        "file-tree",
-                        self.rows.len(),
-                        cx.processor(Self::render_rows),
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .child(
+                        uniform_list(
+                            "file-tree",
+                            self.rows.len(),
+                            cx.processor(Self::render_rows),
+                        )
+                        .size_full()
+                        .px(px(6.))
+                        .pb(px(16.))
+                        .track_scroll(self.tree_scroll.clone()),
                     )
-                    .size_full()
-                    .px(px(6.))
-                    .pb(px(16.))
-                    .track_scroll(self.tree_scroll.clone()),
-                ),
+                    .children(self.render_tree_scrollbar(&t)),
             )
     }
 }
