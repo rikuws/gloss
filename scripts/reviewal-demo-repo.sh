@@ -2,19 +2,34 @@
 # Builds a scratch repository with a walkthrough, notes and agent blame, for UI review and
 # screenshots:
 #
-#   REVIEWAL_CLI="node /path/to/reviewal/cli/dist/cli.js" scripts/reviewal-demo-repo.sh /tmp/demo-repo
+#   (cd cli && npm ci && npm run build)
+#   scripts/reviewal-demo-repo.sh /tmp/demo-repo
 #   REVIEWAL_DEMO_STEP=1 cargo run -p reviewal_app -- /tmp/demo-repo
 #
-# REVIEWAL_CLI defaults to `reviewal` on PATH.
-set -e
+# The CLI is this checkout's cli/dist/cli.js when it is built, else `reviewal` on PATH. To use
+# another one, set REVIEWAL_CLI to its command line (split on spaces, so no spaces in its paths).
+set -euo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+if [ -n "${REVIEWAL_CLI:-}" ]; then
+  read -r -a CLI <<< "$REVIEWAL_CLI"
+elif [ -f "$HERE/../cli/dist/cli.js" ]; then
+  CLI=(node "$HERE/../cli/dist/cli.js")
+else
+  CLI=(reviewal)
+fi
 R=${1:-/tmp/reviewal-demo-repo}
-LD="${REVIEWAL_CLI:-reviewal} -C $R"
 if [ -e "$R" ] && [ ! -e "$R/.reviewal-demo" ]; then
   echo "$R exists and is not a demo repository; choose another path" >&2
   exit 1
 fi
-rm -rf "$R"; mkdir -p "$R/src/util" "$R/test"; cd "$R"; touch .reviewal-demo
+rm -rf "$R"; mkdir -p "$R/src/util" "$R/test"
+# Absolute from here on: the path may have been relative to where the script was started.
+R=$(cd "$R" && pwd)
+cd "$R"; touch .reviewal-demo
+ld() { "${CLI[@]}" -C "$R" "$@"; }
 git init -q -b main; git config user.name "Dana"; git config user.email dana@example.com
+# A scratch repository: never ask for a signing key.
+git config commit.gpgsign false
 cat > src/auth.ts <<'TS'
 import { createHmac } from "node:crypto";
 import { loadSecret } from "./config";
@@ -109,27 +124,27 @@ test("expired tokens are rejected", () => {
 });
 TS
 export REVIEWAL_AGENT=claude-code REVIEWAL_MODEL=claude-opus-4 REVIEWAL_SESSION=s-demo
-$LD blame record --prompt "Harden session tokens" >/dev/null 2>&1 || true
+ld blame record --prompt "Harden session tokens" >/dev/null
 git add -A; git commit -qm "Harden token verification"
-$LD blame attach >/dev/null 2>&1 || true
-W=$($LD walkthrough create main --title "Harden session tokens" --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("walkthroughId") or d.get("id"))')
-$LD walkthrough step $W src/auth.ts:20-24 -m "Compare MACs in constant time.
+ld blame attach >/dev/null
+W=$(ld walkthrough create main --title "Harden session tokens" --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("walkthroughId") or d.get("id"))')
+ld walkthrough step "$W" src/auth.ts:20-24 -m "Compare MACs in constant time.
 
 \`mac == expected\` returned as soon as one character differed, which leaks how much of the MAC was right. \`timingSafeEqual\` needs equal lengths, so the length check comes first." >/dev/null
-$LD walkthrough step $W src/auth.ts:26-29 -m "Reject expired sessions.
+ld walkthrough step "$W" src/auth.ts:26-29 -m "Reject expired sessions.
 
 The token carried \`expires\` but nothing read it. Expiry is checked after the MAC, so an attacker learns nothing from a forged token." >/dev/null
-$LD walkthrough step $W src/config.ts:2-6 -m "Fail fast when the secret is missing.
+ld walkthrough step "$W" src/config.ts:2-6 -m "Fail fast when the secret is missing.
 
 The \`dev-secret\` fallback meant a misconfigured deploy signed tokens anyone could forge." >/dev/null
-A=$($LD annotate add src/auth.ts:22-23 --severity warning -m "The length check leaks the MAC length, which is public (64 hex chars), so this is fine. Worth a comment so nobody removes it." --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("annotationId") or d.get("id"))')
-REVIEWAL_AGENT= $LD --human annotate reply $A -m "Is the early return on length a real timing risk?" >/dev/null
-$LD annotate reply $A -m "No. Both buffers come from hex strings whose length is fixed by the hash: a mismatch only happens for malformed tokens, and rejecting those early reveals nothing secret.
+A=$(ld annotate add src/auth.ts:22-23 --severity warning -m "The length check leaks the MAC length, which is public (64 hex chars), so this is fine. Worth a comment so nobody removes it." --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("annotationId") or d.get("id"))')
+REVIEWAL_AGENT= ld --human annotate reply "$A" -m "Is the early return on length a real timing risk?" >/dev/null
+ld annotate reply "$A" -m "No. Both buffers come from hex strings whose length is fixed by the hash: a mismatch only happens for malformed tokens, and rejecting those early reveals nothing secret.
 
 \`\`\`ts
 if (a.length !== b.length) return null; // malformed, not secret
 \`\`\`" >/dev/null
-REVIEWAL_AGENT=codex REVIEWAL_MODEL=gpt-5.1-codex $LD annotate add test/auth.test.ts:10-13 --severity suggestion -m "Add a test for a tampered MAC as well: flip one hex digit and expect \`null\`." >/dev/null
-REVIEWAL_AGENT=copilot-cli REVIEWAL_MODEL= $LD annotate add src/config.ts:4 --severity blocker -m "Tests set no \`SESSION_SECRET\`, so \`npm test\` now throws on import." >/dev/null
+REVIEWAL_AGENT=codex REVIEWAL_MODEL=gpt-5.1-codex ld annotate add test/auth.test.ts:10-13 --severity suggestion -m "Add a test for a tampered MAC as well: flip one hex digit and expect \`null\`." >/dev/null
+REVIEWAL_AGENT=copilot-cli REVIEWAL_MODEL= ld annotate add src/config.ts:4 --severity blocker -m "Tests set no \`SESSION_SECRET\`, so \`npm test\` now throws on import." >/dev/null
 echo "// wip" >> src/util/time.ts
-$LD annotate list | head -20
+ld annotate list

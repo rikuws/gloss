@@ -125,8 +125,8 @@ Status: ✓ match · ◐ partial · ✗ missing.
 ```sh
 cargo test -p reviewal_core -p reviewal_app
 cargo clippy -p reviewal_core -p reviewal_app --all-targets -- -D warnings
-(cd cli && npm ci && npm run build)
-REVIEWAL_CLI="node $PWD/cli/dist/cli.js" scripts/reviewal-demo-repo.sh /tmp/reviewal-demo-repo
+(cd cli && npm ci && npm run build && npm run check)
+scripts/reviewal-demo-repo.sh /tmp/reviewal-demo-repo
 REVIEWAL_DEMO_STEP=1 cargo run -p reviewal_app -- /tmp/reviewal-demo-repo
 ```
 
