@@ -20,9 +20,9 @@ use crate::ui::{
 };
 use gpui::prelude::*;
 use gpui::{
-    actions, deferred, div, px, relative, Action, AnyElement, App, Context, Entity, FocusHandle,
-    Focusable, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PathPromptOptions, SharedString, Subscription, Task, Window, WindowControlArea,
+    actions, anchored, deferred, div, px, relative, Action, AnyElement, App, Context, Entity,
+    FocusHandle, Focusable, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    PathPromptOptions, Pixels, Point, SharedString, Subscription, Task, Window, WindowControlArea,
 };
 use reviewal_core::{resolve_anchor, schema::Severity, PreparedText};
 use std::cell::{Cell, RefCell};
@@ -35,7 +35,7 @@ use std::time::Duration;
 mod code;
 mod panes;
 
-use panes::Pane;
+use panes::{Pane, PaneResize};
 
 actions!(
     reviewal,
@@ -55,6 +55,8 @@ actions!(
         CloseTab,
         /// Show the open file in a second pane to the right.
         SplitRight,
+        /// Show the open file in a second pane below.
+        SplitDown,
         /// Move to the pane on the right, around to the first.
         NextPane,
         /// Move to the pane on the left, around to the last.
@@ -172,6 +174,7 @@ fn commands() -> Vec<(&'static str, String, Box<dyn Action>)> {
         command("pane: close tab", key("W"), Box::new(CloseTab)),
         command("pane: next tab", plain("Ctrl-Tab"), Box::new(NextTab)),
         command("pane: split right", key("\\"), Box::new(SplitRight)),
+        command("pane: split down", plain(""), Box::new(SplitDown)),
         command("pane: activate next pane", plain(""), Box::new(NextPane)),
         command(
             "pane: activate previous pane",
@@ -204,6 +207,11 @@ pub struct Workspace {
     panes: Vec<Pane>,
     /// The pane that keys and newly opened files go to.
     pane: usize,
+    /// The last column number given out.
+    next_column: usize,
+    resizing_pane: Option<PaneResize>,
+    /// The tab whose right-click menu is open: where, and (pane, tab).
+    tab_menu: Option<(Point<Pixels>, usize, usize)>,
     panel_open: bool,
     panel_width: f32,
     /// The settings default the width was last taken from, to follow an edit of the file.
@@ -239,6 +247,9 @@ impl Workspace {
             panel: None,
             panes: vec![Pane::default()],
             pane: 0,
+            next_column: 0,
+            resizing_pane: None,
+            tab_menu: None,
             panel_open: true,
             // Read once per window, at start: a small file next to the app's other state.
             panel_width: crate::state::panel_width().unwrap_or(settings(cx).panel_width),
@@ -338,6 +349,8 @@ impl Workspace {
         window.set_window_title(&name);
         self.panes = vec![Pane::default()];
         self.pane = 0;
+        self.tab_menu = None;
+        self.resizing_pane = None;
         self.review = Some(review.clone());
         self.panel = Some(panel);
 
@@ -1069,12 +1082,19 @@ impl Render for Workspace {
             }))
             .on_action(
                 cx.listener(|this, _: &CloseTab, window, cx| match this.pane().active {
+                    // A pinned tab stays: unpin it first, or close it from its menu.
+                    Some(ix) if this.pane().tabs[ix].pinned => {
+                        this.say("This tab is pinned".into(), cx)
+                    }
                     Some(ix) => this.close_tab(this.pane, ix, window, cx),
                     None => window.remove_window(),
                 }),
             )
             .on_action(cx.listener(|this, _: &NextTab, window, cx| this.cycle_tab(1, window, cx)))
-            .on_action(cx.listener(|this, _: &SplitRight, window, cx| this.split_right(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &SplitRight, window, cx| this.split(false, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &SplitDown, window, cx| this.split(true, window, cx)))
             .on_action(cx.listener(|this, _: &NextPane, window, cx| this.cycle_pane(1, window, cx)))
             .on_action(
                 cx.listener(|this, _: &PreviousPane, window, cx| this.cycle_pane(-1, window, cx)),
@@ -1094,7 +1114,11 @@ impl Render for Workspace {
             }))
             .on_mouse_move(cx.listener(Self::drag_panel_edge))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release_panel_edge))
-            .when(self.resizing_panel, |d| d.cursor_col_resize())
+            .on_mouse_move(cx.listener(Self::drag_pane_edge))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::release_pane_edge))
+            .when(self.resizing_panel || self.resizing_pane.is_some(), |d| {
+                d.cursor_col_resize()
+            })
             .child(self.render_title_bar(cx))
             .child(
                 div()

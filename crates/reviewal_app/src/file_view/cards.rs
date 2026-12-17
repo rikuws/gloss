@@ -229,7 +229,9 @@ impl FileView {
             .is_some_and(|c| c.host_card.as_deref() == Some(card.id.as_str()));
 
         // Who, with what model, what kind of note, when: one line, metadata as mono readouts.
+        // In a narrow pane the line wraps instead of running out of the card.
         let mut header = h_flex()
+            .flex_wrap()
             .gap(px(8.))
             .child(avatar(&card.actor, card.slot, 18., cx))
             .child(label(card.author.clone()).font_weight(FontWeight::SEMIBOLD))

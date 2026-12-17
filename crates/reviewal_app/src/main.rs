@@ -206,6 +206,7 @@ fn menus() -> Vec<Menu> {
                 MenuItem::action("Open…", ws::Open),
                 MenuItem::separator(),
                 MenuItem::action("Split Right", ws::SplitRight),
+                MenuItem::action("Split Down", ws::SplitDown),
                 MenuItem::action("Close Tab", ws::CloseTab),
             ],
         },

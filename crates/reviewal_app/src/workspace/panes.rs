@@ -7,14 +7,42 @@ pub(super) struct Tab {
     pub view: Entity<FileView>,
     /// Opened by a single click in the tree: the next such open reuses this tab.
     pub preview: bool,
+    /// Kept at the left of its pane, and not closed by ⌘W or "Close Others".
+    pub pinned: bool,
     _subscription: Subscription,
 }
 
-#[derive(Default)]
 pub(super) struct Pane {
     pub tabs: Vec<Tab>,
     pub active: Option<usize>,
+    /// Panes with the same number are stacked in one column.
+    column: usize,
+    /// The column's share of the width, kept on its first pane.
+    weight: f32,
 }
+
+impl Default for Pane {
+    fn default() -> Self {
+        Self {
+            tabs: Vec::new(),
+            active: None,
+            column: 0,
+            weight: 1.,
+        }
+    }
+}
+
+/// A column edge being dragged: the first pane of the column on its right, where the
+/// pointer started, and the two columns' weights then.
+#[derive(Clone, Copy)]
+pub(super) struct PaneResize {
+    right: usize,
+    start_x: f32,
+    weights: (f32, f32),
+}
+
+/// The narrowest a column gets when its edge is dragged, as a share of the two it sits between.
+const MIN_COLUMN_SHARE: f32 = 0.15;
 
 impl Pane {
     pub fn active_tab(&self) -> Option<&Tab> {
@@ -48,8 +76,21 @@ impl Workspace {
             path: path.to_string(),
             view,
             preview,
+            pinned: false,
             _subscription: subscription,
         }
+    }
+
+    /// The columns, left to right, as runs of pane indices.
+    fn columns(&self) -> Vec<std::ops::Range<usize>> {
+        let mut columns: Vec<std::ops::Range<usize>> = Vec::new();
+        for (ix, pane) in self.panes.iter().enumerate() {
+            match columns.last_mut() {
+                Some(run) if self.panes[run.start].column == pane.column => run.end = ix + 1,
+                _ => columns.push(ix..ix + 1),
+            }
+        }
+        columns
     }
 
     /// Open `path` (repo-relative) in a tab of the current pane and, when given, put `line`
@@ -123,7 +164,15 @@ impl Workspace {
     /// Drop a pane that has no tabs left, unless it is the only one.
     fn drop_if_empty(&mut self, pane: usize) {
         if self.panes.len() > 1 && self.panes[pane].tabs.is_empty() {
-            self.panes.remove(pane);
+            let removed = self.panes.remove(pane);
+            // The next pane down, if any, now leads the column and carries its width.
+            if let Some(next) = self
+                .panes
+                .get_mut(pane)
+                .filter(|p| p.column == removed.column)
+            {
+                next.weight = removed.weight;
+            }
             if self.pane > pane || self.pane >= self.panes.len() {
                 self.pane = self.pane.saturating_sub(1);
             }
@@ -168,8 +217,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Show the current file in a new pane to the right of this one, at the same line.
-    pub(super) fn split_right(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Show the current file in a new pane, at the same line: to the right of this pane's
+    /// column, or below this pane in the same column.
+    pub(super) fn split(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.pane().active_tab() else {
             return;
         };
@@ -178,16 +228,270 @@ impl Workspace {
         if let Some(line) = line {
             tab.view.update(cx, |view, _| view.reveal_line(line));
         }
-        self.pane += 1;
+        let run = self
+            .columns()
+            .into_iter()
+            .find(|run| run.contains(&self.pane))
+            .unwrap_or(self.pane..self.pane + 1);
+        let (at, column, weight) = if down {
+            (self.pane + 1, self.pane().column, 1.)
+        } else {
+            // The new column takes half of this one's width.
+            let half = self.panes[run.start].weight / 2.;
+            self.panes[run.start].weight = half;
+            self.next_column += 1;
+            (run.end, self.next_column, half)
+        };
         self.panes.insert(
-            self.pane,
+            at,
             Pane {
                 tabs: vec![tab],
                 active: Some(0),
+                column,
+                weight,
             },
         );
+        self.pane = at;
         self.focus_current(window, cx);
         cx.notify();
+    }
+
+    /// Pin or unpin a tab. Pinned tabs sit together at the left of their pane.
+    fn toggle_pin(&mut self, pane: usize, ix: usize, cx: &mut Context<Self>) {
+        let Some(p) = self.panes.get_mut(pane).filter(|p| ix < p.tabs.len()) else {
+            return;
+        };
+        let active_view = p.active_tab().map(|tab| tab.view.entity_id());
+        let mut tab = p.tabs.remove(ix);
+        tab.pinned = !tab.pinned;
+        tab.preview = false;
+        let pinned = p.tabs.iter().filter(|t| t.pinned).count();
+        p.tabs.insert(pinned, tab);
+        p.active = p
+            .tabs
+            .iter()
+            .position(|tab| Some(tab.view.entity_id()) == active_view);
+        cx.notify();
+    }
+
+    /// Close every unpinned tab of `pane` but the one at `keep`.
+    fn close_others(
+        &mut self,
+        pane: usize,
+        keep: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(p) = self.panes.get_mut(pane).filter(|p| keep < p.tabs.len()) else {
+            return;
+        };
+        let kept = p.tabs[keep].view.entity_id();
+        p.tabs
+            .retain(|tab| tab.pinned || tab.view.entity_id() == kept);
+        p.active = p.tabs.iter().position(|tab| tab.view.entity_id() == kept);
+        self.pane = pane;
+        self.focus_current(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn drag_pane_edge(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(resize) = self.resizing_pane else {
+            return;
+        };
+        if !event.dragging() {
+            self.resizing_pane = None;
+            return cx.notify();
+        }
+        let columns = self.columns();
+        let Some(at) = columns.iter().position(|run| run.start == resize.right) else {
+            self.resizing_pane = None;
+            return;
+        };
+        if at == 0 {
+            return;
+        }
+        let side = if self.panel_open && self.panel.is_some() {
+            self.panel_width
+        } else {
+            0.
+        };
+        let width = (f32::from(window.viewport_size().width) - side).max(1.);
+        let total: f32 = columns.iter().map(|run| self.panes[run.start].weight).sum();
+        let both = resize.weights.0 + resize.weights.1;
+        let moved = (f32::from(event.position.x) - resize.start_x) / width * total;
+        let left = (resize.weights.0 + moved)
+            .clamp(both * MIN_COLUMN_SHARE, both * (1. - MIN_COLUMN_SHARE));
+        self.panes[columns[at - 1].start].weight = left;
+        self.panes[resize.right].weight = both - left;
+        cx.notify();
+    }
+
+    pub(super) fn release_pane_edge(
+        &mut self,
+        _: &MouseUpEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.resizing_pane.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// The handle on a column's left edge.
+    fn render_pane_handle(&self, right: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let dragging = self.resizing_pane.is_some_and(|r| r.right == right);
+        let line = if dragging {
+            t.border_focused
+        } else {
+            gpui::transparent_black()
+        };
+        div()
+            .id(("pane-resize-handle", right))
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(-3.))
+            .w(px(6.))
+            .cursor_col_resize()
+            .occlude()
+            .flex()
+            .justify_center()
+            .child(div().w(px(2.)).h_full().bg(line))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    let columns = this.columns();
+                    let Some(at) = columns.iter().position(|run| run.start == right) else {
+                        return;
+                    };
+                    if at == 0 {
+                        return;
+                    }
+                    let left = columns[at - 1].start;
+                    if event.click_count >= 2 {
+                        // Twice: the two columns share their width equally again.
+                        let both = this.panes[left].weight + this.panes[right].weight;
+                        this.panes[left].weight = both / 2.;
+                        this.panes[right].weight = both / 2.;
+                    } else {
+                        this.resizing_pane = Some(PaneResize {
+                            right,
+                            start_x: f32::from(event.position.x),
+                            weights: (this.panes[left].weight, this.panes[right].weight),
+                        });
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .on_mouse_move(cx.listener(Self::drag_pane_edge))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::release_pane_edge))
+    }
+
+    /// The right-click menu of a tab.
+    fn render_tab_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (position, pane, ix) = self.tab_menu?;
+        let tab = self.panes.get(pane)?.tabs.get(ix)?;
+        let t = theme(cx).clone();
+        let hover = t.hover;
+        let item = |id: &'static str, text: &'static str, key: Option<String>| {
+            h_flex()
+                .id(id)
+                .h(px(26.))
+                .px(px(8.))
+                .gap(px(16.))
+                .rounded(px(4.))
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover))
+                .child(small(text).text_size(px(13.)))
+                .child(div().flex_1())
+                .children(key.map(|k| readout(k, cx)))
+        };
+        let separator = || div().h(px(1.)).my(px(4.)).bg(t.border_variant);
+        let pin = if tab.pinned { "Unpin Tab" } else { "Pin Tab" };
+        let path = tab.path.clone();
+        let menu = v_flex()
+            .id("tab-menu")
+            .occlude()
+            .min_w(px(220.))
+            .p(px(4.))
+            .rounded(px(8.))
+            .bg(t.elevated)
+            .border_1()
+            .border_color(t.border)
+            .shadow_lg()
+            .text_color(t.text)
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.tab_menu = None;
+                cx.notify();
+            }))
+            .child(
+                item("tab-menu-close", "Close", Some(key_label("W"))).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.tab_menu = None;
+                        this.close_tab(pane, ix, window, cx);
+                    },
+                )),
+            )
+            .child(
+                item("tab-menu-close-others", "Close Others", None).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.tab_menu = None;
+                        this.close_others(pane, ix, window, cx);
+                    },
+                )),
+            )
+            .child(separator())
+            .child(
+                item("tab-menu-pin", pin, None).on_click(cx.listener(move |this, _, _, cx| {
+                    this.tab_menu = None;
+                    this.toggle_pin(pane, ix, cx);
+                })),
+            )
+            .child(separator())
+            .child(
+                item("tab-menu-split-right", "Split Right", Some(key_label("\\"))).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        this.tab_menu = None;
+                        this.activate_tab(pane, ix, window, cx);
+                        this.split(false, window, cx);
+                    }),
+                ),
+            )
+            .child(
+                item("tab-menu-split-down", "Split Down", None).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.tab_menu = None;
+                        this.activate_tab(pane, ix, window, cx);
+                        this.split(true, window, cx);
+                    },
+                )),
+            )
+            .child(separator())
+            .child(
+                item("tab-menu-copy-path", "Copy Path", None).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.tab_menu = None;
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(path.clone()));
+                        cx.notify();
+                    },
+                )),
+            );
+        Some(
+            deferred(
+                anchored()
+                    .position(position)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(menu),
+            )
+            .with_priority(1),
+        )
     }
 
     pub(super) fn active_view(&self) -> Option<Entity<FileView>> {
@@ -231,24 +535,47 @@ impl Workspace {
                             .text_color(if active && current { t.text } else { t.muted })
                             .when(tab.preview, |d| d.italic()),
                     )
-                    .child(
-                        div()
-                            .id(("tab-close", pane_ix * 1000 + ix))
-                            .size(px(18.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(4.))
-                            .invisible()
-                            .group_hover("tab", |d| d.visible())
-                            .hover(move |d| d.bg(hover))
-                            .child(icon(Icon::X, 12., t.muted))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.close_tab(pane_ix, ix, window, cx);
-                            })),
+                    .when(tab.pinned, |d| {
+                        d.child(
+                            div()
+                                .size(px(18.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon(Icon::Pin, 12., t.muted)),
+                        )
+                    })
+                    .when(!tab.pinned, |d| {
+                        d.child(
+                            div()
+                                .id(("tab-close", pane_ix * 1000 + ix))
+                                .size(px(18.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(4.))
+                                .invisible()
+                                .group_hover("tab", |d| d.visible())
+                                .hover(move |d| d.bg(hover))
+                                .child(icon(Icon::X, 12., t.muted))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.close_tab(pane_ix, ix, window, cx);
+                                })),
+                        )
+                    })
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            this.tab_menu = Some((event.position, pane_ix, ix));
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
                     )
-                    .tooltip(move |_, cx| tooltip(path.clone(), cx))
+                    // The path, unless the tab's menu is open where it would appear.
+                    .when(self.tab_menu.is_none(), |d| {
+                        d.tooltip(move |_, cx| tooltip(path.clone(), cx))
+                    })
                     .on_drag(
                         DraggedTab {
                             pane: pane_ix,
@@ -296,7 +623,14 @@ impl Workspace {
         }
         if from.0 == to.0 {
             let pane = &mut self.panes[from.0];
-            let Some(order) = tab_order(pane.tabs.len(), from.1, to.1) else {
+            // Pinned tabs move among themselves, and the others among themselves.
+            let pinned = pane.tabs.iter().filter(|t| t.pinned).count();
+            let to_ix = if pane.tabs[from.1].pinned {
+                to.1.min(pinned.saturating_sub(1))
+            } else {
+                to.1.max(pinned)
+            };
+            let Some(order) = tab_order(pane.tabs.len(), from.1, to_ix) else {
                 return;
             };
             let active = pane
@@ -307,7 +641,9 @@ impl Workspace {
             pane.active = active;
         } else {
             let source = &mut self.panes[from.0];
-            let tab = source.tabs.remove(from.1);
+            let mut tab = source.tabs.remove(from.1);
+            // A pin belongs to the pane it was made in.
+            tab.pinned = false;
             source.active = match source.active {
                 _ if source.tabs.is_empty() => None,
                 Some(active) if active > from.1 || active >= source.tabs.len() => {
@@ -320,7 +656,8 @@ impl Workspace {
             let ix = match target.tabs.iter().position(|t| t.path == tab.path) {
                 Some(ix) => ix,
                 None => {
-                    let ix = to.1.min(target.tabs.len());
+                    let pinned = target.tabs.iter().filter(|t| t.pinned).count();
+                    let ix = to.1.clamp(pinned, target.tabs.len());
                     target.tabs.insert(ix, tab);
                     ix
                 }
@@ -344,30 +681,50 @@ impl Workspace {
                 .child(self.render_empty(cx))
                 .into_any_element();
         }
+        let columns = self.columns();
+        let total: f32 = columns.iter().map(|run| self.panes[run.start].weight).sum();
         let mut row = h_flex().flex_1().min_w_0().h_full().items_start();
-        for (ix, pane) in self.panes.iter().enumerate() {
-            let Some(tab) = pane.active_tab() else {
-                continue;
-            };
-            row = row.child(
-                v_flex()
-                    .id(("pane", ix))
-                    .flex_1()
-                    .flex_basis(px(0.))
-                    .min_w_0()
-                    .h_full()
-                    .when(ix > 0, |d| d.border_l_1().border_color(t.border_variant))
-                    .capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
-                        if this.pane != ix && ix < this.panes.len() {
-                            this.pane = ix;
-                            cx.notify();
-                        }
-                    }))
-                    .child(self.render_tab_bar(ix, cx))
-                    .child(self.render_breadcrumbs(&tab.path, &tab.view, cx))
-                    .child(div().flex_1().min_h_0().child(tab.view.clone())),
-            );
+        for (at, run) in columns.into_iter().enumerate() {
+            let first = run.start;
+            let share = self.panes[first].weight / total.max(f32::EPSILON);
+            let mut column = v_flex()
+                .relative()
+                .flex_none()
+                .w(relative(share))
+                .min_w_0()
+                .h_full()
+                .when(at > 0, |d| d.border_l_1().border_color(t.border_variant));
+            for ix in run {
+                let Some(tab) = self.panes[ix].active_tab() else {
+                    continue;
+                };
+                column = column.child(
+                    v_flex()
+                        .id(("pane", ix))
+                        .flex_1()
+                        .flex_basis(px(0.))
+                        .min_h_0()
+                        .w_full()
+                        .when(ix > first, |d| {
+                            d.border_t_1().border_color(t.border_variant)
+                        })
+                        .capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
+                            if this.pane != ix && ix < this.panes.len() {
+                                this.pane = ix;
+                                cx.notify();
+                            }
+                        }))
+                        .child(self.render_tab_bar(ix, cx))
+                        .child(self.render_breadcrumbs(&tab.path, &tab.view, cx))
+                        .child(div().flex_1().min_h_0().child(tab.view.clone())),
+                );
+            }
+            if at > 0 {
+                column = column.child(self.render_pane_handle(first, cx));
+            }
+            row = row.child(column);
         }
+        row = row.children(self.render_tab_menu(cx));
         row.into_any_element()
     }
 }
@@ -410,6 +767,15 @@ fn tab_order(len: usize, from: usize, to: usize) -> Option<Vec<usize>> {
     let mut order: Vec<usize> = (0..len).filter(|ix| *ix != from).collect();
     order.insert(target, from);
     Some(order)
+}
+
+/// A key with this platform's command modifier, as menus show it.
+fn key_label(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("⌘{key}")
+    } else {
+        format!("Ctrl-{key}")
+    }
 }
 
 #[cfg(test)]

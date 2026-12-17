@@ -16,7 +16,7 @@ gaps from the list below and re-measures.
 
 ## Score
 
-Round 10 (2026-12-17): **41 of 48 items match, 7 are partial, none is missing.**
+Round 11 (2026-12-17): **42 of 48 items match, 6 are partial, none is missing.**
 Round 6 (2026-12-17): 32 of 48 match, 11 partial, 5 missing.
 Round 5 (2026-12-17): 30 of 48 match, 12 partial, 6 missing.
 Round 4 (2026-12-17): 28 of 48 match, 11 partial, 9 missing.
@@ -55,7 +55,7 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 10 | Next drops to outlined while a question is being written | ✓ | |
 | 11 | Status bar: open notes, blockers, warnings, "Claude answering · 12s", key readout | ✓ | |
 | 12 | Diagnostics in the status bar | ✓ | Error and warning counts; a click lists every problem. |
-| 13 | Tabs | ◐ | Preview tabs (italic), close on hover, ⌘W, reorder by dragging, split right (⌘\\) with tabs dragged between panes. Panes share the width equally; no split down, no pinned tabs. |
+| 13 | Tabs | ✓ | Preview tabs (italic), close on hover, ⌘W, reorder by dragging, pinned tabs, a right-click menu, split right (⌘\\) and down with tabs dragged between panes, and column edges that drag. Panes stacked in a column share its height equally. |
 | 14 | Breadcrumbs | ✓ | Path, then the enclosing symbols when a language server runs. |
 | 15 | Menus: File, Edit, View, Go, Review, Window, Help | ◐ | All seven exist; Window has Minimize and Zoom, Help has the command palette and settings (no telemetry or licence items). Not seen on macOS yet. |
 | 16 | Reviewal Night / Day following the system | ✓ | Same values as `reviewal.json`; `REVIEWAL_THEME` overrides. |
