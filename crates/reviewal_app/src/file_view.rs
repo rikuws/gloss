@@ -37,6 +37,7 @@ mod asking;
 pub(crate) mod blame;
 mod cards;
 mod code;
+mod doc;
 pub(crate) mod find;
 mod lines;
 mod menu;
@@ -44,6 +45,9 @@ mod rows;
 mod scrollbar;
 mod selection;
 mod word_diff;
+
+pub(crate) use doc::expand_tabs;
+use doc::{file_stamp, load, Doc, FileStamp};
 
 use find::FindBar;
 use selection::{Pos, Selection};
@@ -105,26 +109,6 @@ pub enum FileViewEvent {
     Notice(String),
     /// The symbols around the cursor may have changed.
     TrailChanged,
-}
-
-/// The file as loaded: its lines, their colours and its diff against the review base.
-struct Doc {
-    /// Exact text on disk (anchors resolve against this).
-    text: String,
-    /// Lines for display, tabs expanded.
-    lines: Vec<String>,
-    colors: Vec<LineColors>,
-    added: Vec<bool>,
-    hunks: Vec<Hunk>,
-    /// Colours of the base version's lines (0-based old line numbers), for removed lines.
-    base_colors: Vec<LineColors>,
-    /// Characters in the longest line shown (current or removed), for sideways scrolling.
-    widest: usize,
-    /// Word-level changes of small one-for-one hunks: per hunk, per removed line.
-    word_removed: Vec<word_diff::LineMarks>,
-    /// The same for the lines that replaced them, by 0-based line.
-    word_added: HashMap<usize, Vec<std::ops::Range<usize>>>,
-    exists: bool,
 }
 
 /// Where a key moves the cursor.
@@ -282,25 +266,6 @@ impl Focusable for FileView {
     }
 }
 
-pub(crate) fn expand_tabs(line: &str) -> String {
-    if !line.contains('\t') {
-        return line.to_string();
-    }
-    let mut out = String::with_capacity(line.len() + 8);
-    let mut column = 0usize;
-    for ch in line.chars() {
-        if ch == '\t' {
-            let width = TAB_WIDTH - column % TAB_WIDTH;
-            out.extend(std::iter::repeat_n(' ', width));
-            column += width;
-        } else {
-            out.push(ch);
-            column += 1;
-        }
-    }
-    out
-}
-
 /// A handler that moves the cursor (or, with `extend`, the selection's end) on action `A`.
 fn moves<A: gpui::Action>(
     motion: Motion,
@@ -337,100 +302,6 @@ fn elapsed_label(secs: u64) -> String {
         format!("{secs}s")
     } else {
         format!("{}m {:02}s", secs / 60, secs % 60)
-    }
-}
-
-/// A file's (modified time, size): changes whenever the file is rewritten.
-type FileStamp = Option<(Option<SystemTime>, u64)>;
-
-fn file_stamp(path: &std::path::Path) -> FileStamp {
-    let meta = std::fs::metadata(path).ok()?;
-    Some((meta.modified().ok(), meta.len()))
-}
-
-fn load(root: std::path::PathBuf, path: String, against: String, dark: bool) -> Doc {
-    let on_disk = std::fs::read(root.join(&path)).ok();
-    let exists = on_disk.is_some();
-    let text = on_disk
-        .map(|bytes| String::from_utf8_lossy(&bytes).to_string())
-        .unwrap_or_default();
-    // A file outside the folder (a library a definition led to) has nothing to compare with.
-    let outside = std::path::Path::new(&path).is_absolute();
-    let base = (!outside)
-        .then(|| git::show(&root, &against, &path))
-        .flatten();
-    let hunks = if base.is_some() {
-        git::file_hunks(&root, &against, &path)
-    } else {
-        Vec::new()
-    };
-    let mut lines: Vec<String> = text
-        .split('\n')
-        .map(|l| expand_tabs(l.trim_end_matches('\r')))
-        .collect();
-    if text.ends_with('\n') || text.is_empty() {
-        lines.pop(); // no phantom line after the final newline
-    }
-    let mut added = vec![base.is_none() && exists && !outside; lines.len()];
-    for h in &hunks {
-        for n in h.new_start..h.new_start + h.new_count {
-            if let Some(flag) = (n as usize).checked_sub(1).and_then(|ix| added.get_mut(ix)) {
-                *flag = true;
-            }
-        }
-    }
-    let colors = syntax::highlight(&path, &lines.join("\n"), dark);
-    let base_colors = match &base {
-        Some(base) if hunks.iter().any(|h| !h.removed.is_empty()) => {
-            let base_lines: Vec<String> = base
-                .split('\n')
-                .map(|l| expand_tabs(l.trim_end_matches('\r')))
-                .collect();
-            syntax::highlight(&path, &base_lines.join("\n"), dark)
-        }
-        _ => Vec::new(),
-    };
-    let widest = lines
-        .iter()
-        .map(|l| l.chars().count())
-        .chain(
-            hunks
-                .iter()
-                .flat_map(|h| h.removed.iter().map(|l| expand_tabs(l).chars().count())),
-        )
-        .max()
-        .unwrap_or(0);
-    let mut word_removed = vec![Vec::new(); hunks.len()];
-    let mut word_added = HashMap::new();
-    for (ix, h) in hunks.iter().enumerate() {
-        let old: Vec<String> = h.removed.iter().map(|l| expand_tabs(l)).collect();
-        let Some(first) = (h.new_start as usize).checked_sub(1) else {
-            continue;
-        };
-        let Some(new) = lines.get(first..first + h.new_count as usize) else {
-            continue;
-        };
-        if let Some((removed, added)) = word_diff::hunk_marks(&old, new) {
-            word_removed[ix] = removed;
-            word_added.extend(
-                added
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, marks)| (first + i, marks)),
-            );
-        }
-    }
-    Doc {
-        text,
-        lines,
-        colors,
-        added,
-        hunks,
-        base_colors,
-        widest,
-        word_removed,
-        word_added,
-        exists,
     }
 }
 
@@ -972,13 +843,6 @@ mod tests {
         let text = format!("First point.\n\n{}\n\nThird.", "x".repeat(500));
         assert_eq!(lead(&text), "First point.");
         assert_eq!(lead("One.\n\nTwo."), "One.\n\nTwo.");
-    }
-
-    #[test]
-    fn tabs_expand_to_four_column_stops() {
-        assert_eq!(expand_tabs("\tx"), "    x");
-        assert_eq!(expand_tabs("ab\tx"), "ab  x");
-        assert_eq!(expand_tabs("no tabs"), "no tabs");
     }
 
     #[test]
