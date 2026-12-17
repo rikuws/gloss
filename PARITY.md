@@ -1,17 +1,18 @@
 # Parity with Reviewal
 
-Remiss is being rebuilt into Reviewal without the Zed fork: the same product and the same look,
+Remiss is being rebuilt into Reviewal without the editor fork: the same product and the same look,
 on GPUI alone, with every line of app code our own. This file is the scoreboard. Each round closes
 gaps from the list below and re-measures.
 
-- **Reference:** `rikuws/reviewal` at `d0e6b72` (Zed v1.32.0 fork plus `reviewal_core`,
-  `reviewal_net`, `reviewal_ui`, the TypeScript CLI and the "Instrument" design in `DESIGN.md`).
+- **Reference:** `rikuws/reviewal` at `d0e6b72` (a fork of the upstream editor at v1.32.0, plus
+  `reviewal_core`, `reviewal_net`, `reviewal_ui`, the TypeScript CLI and the "Instrument" design
+  in `DESIGN.md`).
 - **Rebuild:** `crates/reviewal_core` and `crates/reviewal_app` in this repository. The old Remiss
   app that was at the repository root was removed in round 13 (see "Decisions").
-- **Rule:** nothing is copied from Zed. `reviewal_core` is our own crate and moved over as is.
-  `reviewal_ui` was written against Zed's editor, workspace and component crates, so its behaviour
-  is re-implemented here on plain GPUI elements; the copy, the layout numbers and the theme values
-  are ours and are kept identical.
+- **Rule:** nothing is copied from the upstream editor. `reviewal_core` is our own crate and moved
+  over as is. `reviewal_ui` was written against the fork's editor, workspace and component crates,
+  so its behaviour is re-implemented here on plain GPUI elements; the copy, the layout numbers and
+  the theme values are ours and are kept identical.
 
 ## Score
 
@@ -71,7 +72,7 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 22 | Step rows: 20 px badge (done check, current author fill, ahead hairline), title, location | ✓ | |
 | 23 | Files: Changed N \| All switch, "Compared with…" line | ✓ | |
 | 24 | Tree rows: note count, +added, −removed, status letter, dirty-folder dot | ✓ | |
-| 25 | File-type icons | ✓ | Our own mapping from names and extensions to Lucide glyphs, in the same quiet tone; not Zed's icon theme, so the shapes differ. |
+| 25 | File-type icons | ✓ | Our own mapping from names and extensions to Lucide glyphs, in the same quiet tone; not the upstream icon theme, so the shapes differ. |
 | 26 | Keyboard: ↑ ↓ Home End, Enter / Space, ← →, F; focus ring on the selected row | ✓ | |
 
 ### Code view
