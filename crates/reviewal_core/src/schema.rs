@@ -116,17 +116,107 @@ impl Event {
     /// Parse and validate one JSONL line. Future schema versions are rejected, not guessed at.
     pub fn parse(line: &str) -> anyhow::Result<Self> {
         let e: Event = serde_json::from_str(line)?;
-        anyhow::ensure!(e.v == SCHEMA_VERSION, "unsupported schema version {}", e.v);
-        anyhow::ensure!(!e.id.is_empty(), "event.id required");
-        if let EventBody::AnnotationAdd { anchor, .. }
-        | EventBody::HighlightAdd { anchor, .. }
-        | EventBody::WalkthroughStep { anchor, .. } = &e.body
-        {
-            anyhow::ensure!(
-                anchor.start_line >= 1 && anchor.end_line >= anchor.start_line,
-                "anchor line range invalid"
-            );
-        }
+        e.validate()?;
         Ok(e)
+    }
+
+    /// What every event must satisfy, read or about to be written (TS `parseEvent`).
+    pub fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.v == SCHEMA_VERSION,
+            "unsupported schema version {}",
+            self.v
+        );
+        anyhow::ensure!(!self.id.is_empty(), "event.id required");
+        match &self.body {
+            EventBody::AnnotationAdd {
+                annotation_id,
+                anchor,
+                ..
+            } => {
+                validate_id(annotation_id, "annotationId")?;
+                validate_anchor(anchor)?;
+            }
+            EventBody::AnnotationReply { annotation_id, .. }
+            | EventBody::AnnotationResolve { annotation_id, .. }
+            | EventBody::AnnotationReopen { annotation_id } => {
+                validate_id(annotation_id, "annotationId")?;
+            }
+            EventBody::HighlightAdd { anchor, .. } | EventBody::WalkthroughStep { anchor, .. } => {
+                validate_anchor(anchor)?;
+            }
+            EventBody::HighlightClear { .. } | EventBody::WalkthroughCreate { .. } => {}
+        }
+        Ok(())
+    }
+}
+
+/// Ids end up in URLs and on command lines: letters, digits, `_`, `-`, `.` and `:` only.
+pub fn validate_id(id: &str, what: &str) -> anyhow::Result<()> {
+    let ok = !id.is_empty()
+        && id.len() <= 200
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-.:".contains(&b));
+    anyhow::ensure!(ok, "{what} has characters outside [A-Za-z0-9_.:-]");
+    Ok(())
+}
+
+/// A path as the log stores it: relative to the repository, `/`-separated, and never climbing
+/// out of it. Events arrive from other machines (`notes pull`, imports), so this is checked on
+/// every read as well as on write.
+pub fn is_repo_relative(path: &str) -> bool {
+    let absolute = path.starts_with('/') || path.as_bytes().get(1) == Some(&b':');
+    if path.is_empty() || absolute || path.contains(['\\', '\0']) {
+        return false;
+    }
+    path.split('/')
+        .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+fn validate_anchor(anchor: &Anchor) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        is_repo_relative(&anchor.path),
+        "anchor.path must be a normalized repository-relative path"
+    );
+    anyhow::ensure!(!anchor.rev.is_empty(), "anchor.rev required");
+    anyhow::ensure!(
+        anchor.start_line >= 1 && anchor.end_line >= anchor.start_line,
+        "anchor line range invalid"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_must_stay_inside_the_repository() {
+        for ok in ["a.ts", "src/a.ts", "a b/c.d", "..a/b", "a../b"] {
+            assert!(is_repo_relative(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "/etc/passwd",
+            "../a",
+            "a/../../etc/passwd",
+            "a/./b",
+            "a//b",
+            "a/",
+            "a\\b",
+            "C:/x",
+        ] {
+            assert!(!is_repo_relative(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn ids_are_plain() {
+        assert!(validate_id("a0k3x9q2c000deadbeef", "id").is_ok());
+        assert!(validate_id("github:x.y-1", "id").is_ok());
+        for bad in ["", "a b", "a&calc", "a|b", "%PATH%", "a^b", "a\"b"] {
+            assert!(validate_id(bad, "id").is_err(), "{bad}");
+        }
     }
 }

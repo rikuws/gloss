@@ -63,7 +63,7 @@ test('viewer pushes a change event when an agent writes a note', async () => {
   try {
     const got = await new Promise<string>((resolve, reject) => {
       const t = setTimeout(() => reject(new Error('no SSE change event within 2s')), 2000);
-      const rq = request({ host: '127.0.0.1', port: v.port, path: '/api/events', headers: { Host: `127.0.0.1:${v.port}`, Cookie: `ld=${v.token}` } }, (res) => {
+      const rq = request({ host: '127.0.0.1', port: v.port, path: '/api/events', headers: { Host: `127.0.0.1:${v.port}`, Cookie: `rv_${v.port}=${v.token}` } }, (res) => {
         res.setEncoding('utf8');
         res.on('data', (c: string) => {
           if (c.includes('retry')) setTimeout(() => Workspace.open(r.dir, { kind: 'agent', name: 'other-agent' }).addAnnotation({ path: 'src/m.ts', startLine: 3, body: 'live' }), 20);

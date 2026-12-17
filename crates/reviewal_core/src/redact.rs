@@ -1,5 +1,5 @@
 //! Secret redaction. Byte-for-byte port of `src/redact.ts` (the TypeScript reference); the shared
-//! vectors in `tests/fixtures/core-v1.json` keep the two in lockstep.
+//! vectors in `cli/test/vectors/core-v1.json` keep the two in lockstep.
 //!
 //! The Rust `regex` crate has no look-around or back-references, so the two rules that use them in
 //! TypeScript are expressed with alternation plus a check in the replacement closure.
@@ -21,7 +21,7 @@ enum Kind {
     Bearer,
     /// quoted assignment: groups name, sep, then either "value" (group 3) or 'value' (group 4)
     Quoted,
-    /// unquoted assignment: groups name, sep, value, following char
+    /// unquoted assignment: groups name, sep, value (as long as it can be)
     Unquoted,
     UrlCredentials,
 }
@@ -64,7 +64,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Kind::Quoted,
         ),
         r(
-            &format!(r"(?i)\b({SECRET_NAME})(\s*[:=]\s*)([A-Za-z0-9_+/=-]{{12,}})([(.]?)"),
+            &format!(r"(?i)\b({SECRET_NAME})(\s*[:=]\s*)([A-Za-z0-9_+/=-]{{12,}})"),
             Kind::Unquoted,
         ),
         r(
@@ -81,9 +81,10 @@ pub fn redact(text: &str) -> String {
     }
     let mut out = text.to_string();
     for rule in RULES.iter() {
+        let haystack = out.clone();
         out = rule
             .re
-            .replace_all(&out, |c: &Captures| match rule.kind {
+            .replace_all(&haystack, |c: &Captures| match rule.kind {
                 Kind::Whole => REDACTED.to_string(),
                 Kind::Bearer => format!("{} {REDACTED}", &c[1]),
                 Kind::Quoted => {
@@ -91,12 +92,26 @@ pub fn redact(text: &str) -> String {
                     format!("{}{}{q}{REDACTED}{q}", &c[1], &c[2])
                 }
                 Kind::Unquoted => {
+                    // TS: (?=[A-Za-z0-9_+/=-]*\d) before the value and (?![A-Za-z0-9_(.]) after
+                    // it. A regex engine with look-around backtracks to the longest value that
+                    // is followed by an allowed character; do the same by hand.
                     let value = &c[3];
-                    // TS: (?=[A-Za-z0-9_+/=-]*\d) and (?![A-Za-z0-9_(.]) after the greedy value.
-                    if !value.bytes().any(|b| b.is_ascii_digit()) || !c[4].is_empty() {
-                        c[0].to_string()
-                    } else {
-                        format!("{}{}{REDACTED}", &c[1], &c[2])
+                    let after = haystack[c.get(3).map_or(0, |m| m.end())..].chars().next();
+                    let blocked = |next: Option<char>| {
+                        next.is_some_and(|ch| ch.is_ascii_alphanumeric() || "_(.".contains(ch))
+                    };
+                    let length = (12..=value.len()).rev().find(|len| {
+                        let next = match value[*len..].chars().next() {
+                            Some(ch) => Some(ch),
+                            None => after,
+                        };
+                        !blocked(next)
+                    });
+                    match length {
+                        Some(len) if value.bytes().any(|b| b.is_ascii_digit()) => {
+                            format!("{}{}{REDACTED}{}", &c[1], &c[2], &value[len..])
+                        }
+                        _ => c[0].to_string(),
                     }
                 }
                 Kind::UrlCredentials => format!("{}{REDACTED}@", &c[1]),
@@ -104,6 +119,47 @@ pub fn redact(text: &str) -> String {
             .into_owned();
     }
     out
+}
+
+static PEM_BEGIN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"-----BEGIN [A-Z ]*PRIVATE KEY-----").unwrap());
+static PEM_END: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"-----END [A-Z ]*PRIVATE KEY-----").unwrap());
+
+/// Whether `text` ends inside a private key block: its last BEGIN marker has no END after it.
+fn leaves_key_open(text: &str) -> bool {
+    let Some(begin) = PEM_BEGIN.find_iter(text).last() else {
+        return false;
+    };
+    PEM_END
+        .find_iter(text)
+        .last()
+        .is_none_or(|end| end.start() < begin.start())
+}
+
+/// Redact a file's lines, one output line per input line (TS `redactLines`). Unlike `redact` on
+/// each line alone, a multi-line private key is redacted whole: every line between its BEGIN and
+/// END markers becomes `[REDACTED]`, so no key material survives in a snapshot.
+pub fn redact_lines<S: AsRef<str>>(lines: &[S]) -> Vec<String> {
+    let mut in_key = false;
+    lines
+        .iter()
+        .map(|line| {
+            let line = line.as_ref();
+            if !in_key {
+                in_key = leaves_key_open(line);
+                return redact(line);
+            }
+            match PEM_END.find(line) {
+                None => REDACTED.to_string(),
+                Some(end) => {
+                    let rest = &line[end.end()..];
+                    in_key = leaves_key_open(rest);
+                    format!("{REDACTED}{}", redact(rest))
+                }
+            }
+        })
+        .collect()
 }
 
 pub fn contains_secret(text: &str) -> bool {

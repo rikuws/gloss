@@ -207,7 +207,8 @@ export function startLanguageServer(connection: Connection): void {
   const dirToRoot = new Map<string, string | null>();
   const timers = new Map<string, NodeJS.Timeout>();
   const blameCache = new Map<string, { version: number; storeVersion: string; at: number; hints: InlayHint[] }>();
-  const viewers = new Map<string, Promise<{ url: string }>>();
+  const viewers = new Map<string, Promise<{ url: string; close(): Promise<void> }>>();
+  const polls: NodeJS.Timeout[] = [];
   let opts: LspOptions = { ...DEFAULTS };
   let canShowDocument = false;
 
@@ -285,7 +286,9 @@ export function startLanguageServer(connection: Connection): void {
     try {
       if (existsSync(dir)) ctx.watcher = watch(dir, onChange);
     } catch { /* fall back to polling */ }
-    setInterval(onChange, 1000).unref();
+    const poll = setInterval(onChange, 1000);
+    poll.unref();
+    polls.push(poll);
   }
 
   async function openThread(root: string, id: string): Promise<{ url: string }> {
@@ -301,8 +304,8 @@ export function startLanguageServer(connection: Connection): void {
         openViewer(ctx.ws, { from, to, paths: [], browser: false })));
     }
     const v = await viewers.get(key)!;
-    const url = `${v.url}#note-${a.id}`;
-    // Zed handles external showDocument by opening the URL in the browser (crates/editor/src/items.rs).
+    const url = `${v.url}#note-${encodeURIComponent(a.id)}`;
+    // Editors handle an external showDocument by opening the URL in the browser.
     if (canShowDocument) await connection.window.showDocument({ uri: url, external: true });
     else (await import('./viewer/server.ts')).openBrowser(url);
     return { url };
@@ -403,6 +406,19 @@ export function startLanguageServer(connection: Connection): void {
     void connection.languages.inlayHint.refresh().catch(() => {});
     return { resolved: id };
   });
+
+  // Leave nothing running when the editor goes: viewers hold a listening socket, watchers and
+  // timers hold the event loop, and an orphaned server would otherwise never exit.
+  const shutdown = async () => {
+    for (const t of timers.values()) clearTimeout(t);
+    for (const p of polls) clearInterval(p);
+    for (const ctx of repos.values()) ctx.watcher?.close();
+    const open = [...viewers.values()];
+    viewers.clear();
+    await Promise.all(open.map((v) => v.then((x) => x.close()).catch(() => {})));
+  };
+  connection.onShutdown(shutdown);
+  connection.onExit(() => { void shutdown(); });
 
   documents.listen(connection);
   connection.listen();

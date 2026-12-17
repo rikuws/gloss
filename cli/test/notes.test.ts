@@ -9,7 +9,8 @@ import { runJson, run } from './cliutil.ts';
 
 test('notes push/pull shares the event log and blame via a plain git remote (cat_sort_uniq merge)', async () => {
   const bare = mkdtempSync(join(tmpdir(), 'ld-remote-'));
-  execFileSync('git', ['init', '-q', '--bare', bare]);
+  // The branch pushed below is main, whatever this machine's init.defaultBranch says.
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
   const a = tmpRepo();
   a.write('m.ts', SAMPLE);
   a.commit('init');

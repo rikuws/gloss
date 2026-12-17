@@ -1,11 +1,12 @@
-//! Parity with the TypeScript reference: every vector in `fixtures/core-v1.json` was produced by
-//! `scripts/gen-vectors.ts` in Reviewal; this port must reproduce each output exactly.
+//! Parity with the TypeScript reference: every vector in `cli/test/vectors/core-v1.json` was
+//! produced by `cli/scripts/gen-vectors.ts`; this port must reproduce each output exactly. The
+//! file is read from the CLI's folder, so there is one copy to keep current.
 
 use reviewal_core::anchor::{
     line_similarity, make_anchor, normalize, resolve_anchor, snapshot_hash, Anchor, PreparedText,
     Resolved, Side,
 };
-use reviewal_core::redact::redact;
+use reviewal_core::redact::{redact, redact_lines};
 use reviewal_core::schema::Event;
 use reviewal_core::state::{reduce, Status};
 use serde::Deserialize;
@@ -30,6 +31,12 @@ struct Io {
 }
 
 #[derive(Deserialize)]
+struct Lines {
+    input: Vec<String>,
+    expected: Vec<String>,
+}
+
+#[derive(Deserialize)]
 struct Sim {
     a: String,
     b: String,
@@ -48,6 +55,7 @@ struct Hash {
 #[serde(rename_all = "camelCase")]
 struct Vectors {
     redact: Vec<Io>,
+    redact_lines: Vec<Lines>,
     normalize: Vec<Io>,
     similarity: Vec<Sim>,
     snapshot_hash: Vec<Hash>,
@@ -56,13 +64,24 @@ struct Vectors {
 }
 
 fn vectors() -> Vectors {
-    serde_json::from_str(include_str!("fixtures/core-v1.json")).expect("fixture parses")
+    serde_json::from_str(include_str!("../../../cli/test/vectors/core-v1.json"))
+        .expect("fixture parses")
 }
 
 #[test]
 fn redact_matches_reference() {
     for c in vectors().redact {
         assert_eq!(redact(&c.input), c.expected, "input: {:?}", c.input);
+    }
+}
+
+#[test]
+fn redact_lines_matches_reference() {
+    let cases = vectors().redact_lines;
+    assert!(!cases.is_empty());
+    for c in cases {
+        let got = redact_lines(&c.input);
+        assert_eq!(got, c.expected, "input: {:?}", c.input);
     }
 }
 

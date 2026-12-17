@@ -16,10 +16,12 @@ export function findIde(): string | null {
   // An explicit REVIEWAL_IDE is the only candidate: a wrong path is an error, not a silent fallback.
   const explicit = process.env.REVIEWAL_IDE;
   if (explicit) return existsSync(explicit) ? explicit : null;
+  const exe = process.platform === 'win32' ? '.exe' : '';
   const candidates = [
-    // This package lives in the IDE repo at `cli/`; from src/ or dist/ the repo root is ../../.
-    fileURLToPath(new URL('../../target/release/reviewal', import.meta.url)),
-    fileURLToPath(new URL('../../target/debug/reviewal', import.meta.url)),
+    // In a checkout this package lives at `cli/`; from src/ or dist/ the repo root is ../../.
+    // Installed elsewhere (npm install -g), these do not exist and the app's own place is used.
+    fileURLToPath(new URL(`../../target/release/reviewal${exe}`, import.meta.url)),
+    fileURLToPath(new URL(`../../target/debug/reviewal${exe}`, import.meta.url)),
     '/Applications/Reviewal.app/Contents/MacOS/reviewal',
   ];
   return candidates.find((c): c is string => !!c && existsSync(c)) ?? null;
@@ -46,7 +48,8 @@ export function openInIde(ws: Workspace, target?: string, o: { dryRun?: boolean 
   const ide = findIde();
   let rel = target ?? defaultTarget(ws) ?? '';
   let suffix = '';
-  const m = rel.match(/^(.*?)((?::\d+){1,2})$/);
+  // path:line, path:line:column, or a range path:10-20 (the app lands on its first line).
+  const m = rel.match(/^(.*?)(:\d+(?:-\d+|:\d+)?)$/);
   if (m) {
     rel = m[1]!;
     suffix = m[2]!;
@@ -59,7 +62,10 @@ export function openInIde(ws: Workspace, target?: string, o: { dryRun?: boolean 
     throw new UsageError('Reviewal not found. Build it (in the repo root: cargo build -p reviewal_app) or set REVIEWAL_IDE; or use `reviewal diff open <base>` for the web viewer.');
   }
   if (o.dryRun) return result;
-  spawn(ide, args, { detached: true, stdio: 'ignore', cwd: ws.repo.root }).unref();
+  // A failed launch (missing or not executable) must not crash the CLI with an unhandled event.
+  const child = spawn(ide, args, { detached: true, stdio: 'ignore', cwd: ws.repo.root });
+  child.on('error', (err) => process.stderr.write(`reviewal: could not start ${ide}: ${err.message}\n`));
+  child.unref();
   result.opened = true;
   return result;
 }

@@ -153,7 +153,7 @@ function render() {
         const side = l.kind === 'del' ? 'old' : 'new';
         const line = side === 'old' ? l.old : l.new;
         tbody.append(el('tr', { class: cls.join(' ').trim() || null, 'data-key': keys.join(' ') },
-          el('td', { class: 'num', text: l.old ?? '', onclick: (ev) => l.kind === 'del' && startComposer(f.path, 'old', l.old, ev) }),
+          el('td', { class: 'num', text: l.old ?? '', onclick: (ev) => l.kind === 'del' && startComposer(f.oldPath ?? f.path, 'old', l.old, ev) }),
           el('td', { class: 'num', text: l.new ?? '', onclick: (ev) => l.new != null && startComposer(f.path, 'new', l.new, ev) }),
           code));
         // Threads, steps and the composer that end on this line

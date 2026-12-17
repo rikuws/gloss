@@ -85,6 +85,90 @@
   {
    "input": "token   zzzzzzzzzzzzzzzzzzzzzzzzz==",
    "expected": "token [REDACTED]"
+  },
+  {
+   "input": "API_KEY = abcdef123456-foo.bar",
+   "expected": "API_KEY = [REDACTED]-foo.bar"
+  },
+  {
+   "input": "api_key=abcdef123456+tail(1)",
+   "expected": "api_key=[REDACTED]+tail(1)"
+  },
+  {
+   "input": "PASSWORD: abcdefghijkl.9",
+   "expected": "PASSWORD: abcdefghijkl.9"
+  }
+ ],
+ "redactLines": [
+  {
+   "input": [
+    "const a = 1;",
+    "-----BEGIN RSA PRIVATE KEY-----",
+    "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC",
+    "BKcwggSjAgEAAoIBAQC7",
+    "-----END RSA PRIVATE KEY-----",
+    "const b = 2;"
+   ],
+   "expected": [
+    "const a = 1;",
+    "[REDACTED]",
+    "[REDACTED]",
+    "[REDACTED]",
+    "[REDACTED]",
+    "const b = 2;"
+   ]
+  },
+  {
+   "input": [
+    "key = `-----BEGIN PRIVATE KEY-----",
+    "AAAA",
+    "-----END PRIVATE KEY-----`; const t = \"ghp_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\";",
+    "after"
+   ],
+   "expected": [
+    "key = `[REDACTED]",
+    "[REDACTED]",
+    "[REDACTED]`; const t = \"[REDACTED]\";",
+    "after"
+   ]
+  },
+  {
+   "input": [
+    "-----BEGIN OPENSSH PRIVATE KEY-----",
+    "b3BlbnNzaC1rZXktdjEAAAAA",
+    "never closed"
+   ],
+   "expected": [
+    "[REDACTED]",
+    "[REDACTED]",
+    "[REDACTED]"
+   ]
+  },
+  {
+   "input": [
+    "-----BEGIN PRIVATE KEY-----AAAA-----END PRIVATE KEY----- -----BEGIN EC PRIVATE KEY-----",
+    "BBBB",
+    "-----END EC PRIVATE KEY----- tail",
+    "plain"
+   ],
+   "expected": [
+    "[REDACTED] [REDACTED]",
+    "[REDACTED]",
+    "[REDACTED] tail",
+    "plain"
+   ]
+  },
+  {
+   "input": [
+    "-----BEGIN CERTIFICATE-----",
+    "MIIB",
+    "-----END CERTIFICATE-----"
+   ],
+   "expected": [
+    "-----BEGIN CERTIFICATE-----",
+    "MIIB",
+    "-----END CERTIFICATE-----"
+   ]
   }
  ],
  "normalize": [

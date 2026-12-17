@@ -36,7 +36,7 @@ await must(run(r.dir, 'notes', 'import'));
 
 // Viewer over loopback
 const v = await openViewer(Workspace.open(r.dir), { from: c1, to: 'HEAD', paths: [], browser: false });
-const res = await req(v.port, '/api/review', { headers: { Cookie: `ld=${v.token}` } });
+const res = await req(v.port, '/api/review', { headers: { Cookie: `rv_${v.port}=${v.token}` } });
 if (res.status !== 200) throw new Error('viewer failed');
 await v.close();
 

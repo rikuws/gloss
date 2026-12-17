@@ -5370,12 +5370,14 @@ name = "reviewal_app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "futures",
  "giallo",
  "gpui",
  "log",
  "lucide-icons",
  "pulldown-cmark",
  "reviewal_core",
+ "tempfile",
 ]
 
 [[package]]

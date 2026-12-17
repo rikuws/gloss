@@ -3,7 +3,10 @@
  * One JSON event per line; never rewritten, only appended (imports dedupe by event id).
  */
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync } from 'node:fs';
+import {
+  closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readSync,
+  renameSync, statSync, unlinkSync, writeSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { tryGit, type Repo } from './git.ts';
 import { parseEvent, SCHEMA_VERSION, type Actor, type LdEvent } from './schema.ts';
@@ -102,8 +105,39 @@ export class EventStore {
     for (const e of events) parseEvent(e); // never write something we could not read back
     mkdirSync(storeDir(this.repo), { recursive: true });
     const data = events.map((e) => JSON.stringify(e)).join('\n') + '\n';
-    withLock(join(storeDir(this.repo), 'events.lock'), () => appendFileSync(this.path, data, { encoding: 'utf8', mode: 0o600 }));
+    withLock(join(storeDir(this.repo), 'events.lock'), () => appendDurably(this.path, data));
   }
+}
+
+const LOCK_STALE_MS = 10_000;
+
+function lockIsStale(path: string): boolean {
+  try {
+    // The lock file itself, not what a symlink in its place points at.
+    return Date.now() - lstatSync(path).mtimeMs > LOCK_STALE_MS;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Remove a lock whose writer died. Two waiters can both see a stale lock; if each simply
+ * unlinked it, the second would delete the lock the first had just taken. So a waiter first
+ * renames the lock to a name of its own (only one rename of a given file succeeds) and deletes
+ * it only if what it got really is the stale one; a fresh lock caught by mistake goes back.
+ */
+function breakStaleLock(lockPath: string): void {
+  if (!lockIsStale(lockPath)) return;
+  const mine = `${lockPath}.stale-${process.pid}-${randomBytes(4).toString('hex')}`;
+  try {
+    renameSync(lockPath, mine);
+  } catch {
+    return; // someone else got there first
+  }
+  if (!lockIsStale(mine)) {
+    try { linkSync(mine, lockPath); } catch { /* its place was taken meanwhile */ }
+  }
+  try { unlinkSync(mine); } catch { /* ignore */ }
 }
 
 function withLock<T>(lockPath: string, fn: () => T): T {
@@ -114,10 +148,7 @@ function withLock<T>(lockPath: string, fn: () => T): T {
       break;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-      // Break stale locks (writer crashed) after 10s.
-      try {
-        if (Date.now() - statSync(lockPath).mtimeMs > 10_000) unlinkSync(lockPath);
-      } catch { /* raced with another process */ }
+      breakStaleLock(lockPath);
       if (Date.now() > deadline) throw new Error(`timed out waiting for ${lockPath}`);
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     }
@@ -126,6 +157,33 @@ function withLock<T>(lockPath: string, fn: () => T): T {
     return fn();
   } finally {
     try { unlinkSync(lockPath); } catch { /* ignore */ }
+  }
+}
+
+/**
+ * Append `data` to the log. A crashed writer can leave a last line without its newline: start on
+ * a fresh line so the torn one stays the only casualty, flush to disk, and leave no half-written
+ * batch behind.
+ */
+function appendDurably(path: string, data: string): void {
+  const fd = openSync(path, 'a+', 0o600);
+  try {
+    const size = fstatSync(fd).size;
+    let bytes = Buffer.from(data, 'utf8');
+    if (size > 0) {
+      const last = Buffer.alloc(1);
+      readSync(fd, last, 0, 1, size - 1);
+      if (last[0] !== 0x0a) bytes = Buffer.concat([Buffer.from('\n'), bytes]);
+    }
+    try {
+      writeSync(fd, bytes);
+      fsyncSync(fd);
+    } catch (err) {
+      try { ftruncateSync(fd, size); } catch { /* ignore */ }
+      throw err;
+    }
+  } finally {
+    closeSync(fd);
   }
 }
 

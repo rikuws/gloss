@@ -30,15 +30,18 @@ fn base36(mut n: u128, width: usize) -> String {
 
 /// Time-sortable unique id, same shape as the TypeScript `newId()`.
 pub fn new_id(prefix: &str) -> String {
-    let ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let seq = {
+    // The clock is read under the lock and never runs backwards here, so ids from one process
+    // sort in the order they were made, across threads too.
+    let (ms, seq) = {
         let mut s = SEQ.lock().unwrap_or_else(|e| e.into_inner());
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let ms = now.max(s.0);
         s.1 = if s.0 == ms { s.1 + 1 } else { 0 };
         s.0 = ms;
-        s.1
+        (ms, s.1)
     };
     let mut h = RandomState::new().build_hasher();
     h.write_u128(ms);
@@ -94,7 +97,14 @@ pub fn human_actor(repo_root: &Path) -> Actor {
         .and_then(|o| String::from_utf8(o.stdout).ok())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .or_else(|| std::env::var("USER").ok())
+        .or_else(|| {
+            // USER on Unix, USERNAME on Windows; an empty value is no name.
+            ["USER", "USERNAME"]
+                .into_iter()
+                .filter_map(|var| std::env::var(var).ok())
+                .map(|name| name.trim().to_string())
+                .find(|name| !name.is_empty())
+        })
         .unwrap_or_else(|| "unknown".into());
     Actor {
         kind: ActorKind::Human,
@@ -167,6 +177,7 @@ mod tests {
         let b = new_id("a");
         assert_ne!(a, b);
         assert_eq!(a.len(), 1 + 9 + 3 + 8);
-        assert!(a < b || a[..10] == b[..10]);
+        // Prefix, then milliseconds, then a counter within the millisecond: later ids sort later.
+        assert!(a[..13] < b[..13], "{a} then {b}");
     }
 }

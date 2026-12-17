@@ -127,7 +127,17 @@ pub fn blame_contents(root: &Path, store_dir: &Path, path: &str, contents: &str)
     let mut result: Vec<BlameLine> = Vec::new();
     match git_with_input(
         root,
-        &["blame", "--porcelain", "--contents", "-", "--", path],
+        // quotePath off: non-ASCII file names arrive as they are, not as octal escapes.
+        &[
+            "-c",
+            "core.quotePath=false",
+            "blame",
+            "--porcelain",
+            "--contents",
+            "-",
+            "--",
+            path,
+        ],
         Some(contents),
     ) {
         Some(out) => {
@@ -138,7 +148,8 @@ pub fn blame_contents(root: &Path, store_dir: &Path, path: &str, contents: &str)
                 if let (Some(sha), Some(orig), Some(fin)) =
                     (parts.next(), parts.next(), parts.next())
                 {
-                    if sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    // SHA-1 or SHA-256 object names.
+                    if matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit()) {
                         if let (Ok(o), Ok(f)) = (orig.parse(), fin.parse()) {
                             cur = Some((sha.to_string(), o, f));
                             continue;
@@ -206,7 +217,10 @@ pub fn blame_contents(root: &Path, store_dir: &Path, path: &str, contents: &str)
                     commit: Some(commit.clone()),
                 });
             }
-        } else if let Some(text) = lines.get(b.line as usize - 1) {
+        } else if let Some(text) = (b.line as usize)
+            .checked_sub(1)
+            .and_then(|ix| lines.get(ix))
+        {
             let h = line_hash(text);
             if let Some(rec) = pending
                 .iter()

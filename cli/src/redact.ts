@@ -39,6 +39,40 @@ export function redact(text: string): string {
   return out;
 }
 
+const PEM_BEGIN = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
+const PEM_END = /-----END [A-Z ]*PRIVATE KEY-----/g;
+
+/** Whether `text` ends inside a private key block: its last BEGIN marker has no END after it. */
+function leavesKeyOpen(text: string): boolean {
+  let begin = -1;
+  for (const m of text.matchAll(PEM_BEGIN)) begin = m.index;
+  if (begin < 0) return false;
+  let end = -1;
+  for (const m of text.matchAll(PEM_END)) end = m.index;
+  return end < begin;
+}
+
+/**
+ * Redact a file's lines, one output line per input line. Unlike `redact` on each line alone, a
+ * multi-line private key is redacted whole: every line between its BEGIN and END markers
+ * becomes `[REDACTED]`, so no key material survives in a snapshot.
+ */
+export function redactLines(lines: readonly string[]): string[] {
+  let inKey = false;
+  return lines.map((line) => {
+    if (!inKey) {
+      inKey = leavesKeyOpen(line);
+      return redact(line);
+    }
+    PEM_END.lastIndex = 0;
+    const end = PEM_END.exec(line);
+    if (!end) return REDACTED;
+    const rest = line.slice(end.index + end[0].length);
+    inKey = leavesKeyOpen(rest);
+    return REDACTED + redact(rest);
+  });
+}
+
 export function containsSecret(text: string): boolean {
   return redact(text) !== text;
 }

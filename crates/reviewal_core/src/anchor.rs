@@ -2,7 +2,7 @@
 //! exactly (see `tests/vectors.rs`), so string lengths, columns and bigrams are measured in UTF-16
 //! code units like JavaScript, and iteration orders that break ties are preserved.
 
-use crate::redact::redact;
+use crate::redact::{redact, redact_lines};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -154,15 +154,12 @@ pub fn make_snapshot(
         "line range {s}-{e} outside file (1-{})",
         file_lines.len()
     );
-    let lines: Vec<String> = file_lines[s - 1..e].iter().map(|l| redact(l)).collect();
-    let before: Vec<String> = file_lines[(s - 1).saturating_sub(CONTEXT)..s - 1]
-        .iter()
-        .map(|l| redact(l))
-        .collect();
-    let after: Vec<String> = file_lines[e..(e + CONTEXT).min(file_lines.len())]
-        .iter()
-        .map(|l| redact(l))
-        .collect();
+    // Redact the file as a whole first: a private key spans lines, and its inner lines carry
+    // no marker of their own.
+    let safe = redact_lines(file_lines);
+    let lines = safe[s - 1..e].to_vec();
+    let before = safe[(s - 1).saturating_sub(CONTEXT)..s - 1].to_vec();
+    let after = safe[e..(e + CONTEXT).min(safe.len())].to_vec();
     let hash = snapshot_hash(&before, &lines, &after);
     Ok(AnchorSnapshot {
         lines,
@@ -295,7 +292,8 @@ pub struct PreparedText {
 impl PreparedText {
     pub fn new(text: &str) -> Self {
         let lines = split_lines(text);
-        let norm: Vec<String> = lines.iter().map(|l| normalize(l)).collect();
+        // Compared as the snapshot was stored: with multi-line private keys redacted whole.
+        let norm: Vec<String> = redact_lines(&lines).iter().map(|l| normalize(l)).collect();
         let mut index: HashMap<String, Vec<usize>> = HashMap::new();
         for (i, l) in norm.iter().enumerate() {
             index.entry(l.clone()).or_default().push(i);

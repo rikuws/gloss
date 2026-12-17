@@ -1,8 +1,8 @@
 /** Thin, typed wrappers around the local `git` binary. Never touches the network. */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve } from 'node:path';
-import { WORKTREE } from './schema.ts';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isRepoRelativePath, WORKTREE } from './schema.ts';
 
 export class GitError extends Error {}
 
@@ -48,23 +48,56 @@ export function revParse(repo: Repo, rev: string): string {
   return git(repo.root, ['rev-parse', '--verify', '--end-of-options', `${rev}^{commit}`]).trim();
 }
 
-/** Repo-relative, forward-slash path for a user-supplied path. */
-export function repoPath(repo: Repo, p: string): string {
-  const abs = isAbsolute(p) ? p : resolve(process.cwd(), p);
-  const rel = relative(repo.root, abs);
-  if (rel.startsWith('..') || isAbsolute(rel)) {
-    // Already repo-relative?
-    if (!isAbsolute(p) && !p.startsWith('..')) return p.split('\\').join('/');
-    throw new GitError(`path outside repository: ${p}`);
+/** Whether `child` is `parent` or inside it (both absolute and normalized). */
+function isInside(parent: string, child: string): boolean {
+  const rel = relative(parent, child);
+  return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep));
+}
+
+/** The real path of the nearest existing ancestor of `abs`, with the rest re-attached. */
+function realish(abs: string): string {
+  let head = abs;
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      return join(realpathSync(head), ...tail.reverse());
+    } catch {
+      const parent = resolve(head, '..');
+      if (parent === head) return abs;
+      tail.push(relative(parent, head));
+      head = parent;
+    }
   }
-  return rel.split('\\').join('/');
+}
+
+/**
+ * Repo-relative, forward-slash path for a user-supplied path. The result always names a place
+ * inside the repository: `..` segments are resolved before the check, and a symlink that leads
+ * out of the repository is refused.
+ *
+ * A relative path is taken from the current directory when that is inside the repository (how
+ * a person types it in a shell), otherwise from the repository root (`-C <repo>`, the MCP
+ * server's `repo` argument).
+ */
+export function repoPath(repo: Repo, p: string, cwd: string = process.cwd()): string {
+  const bases = isAbsolute(p) ? [''] : [...(isInside(repo.root, resolve(cwd)) ? [resolve(cwd)] : []), repo.root];
+  const candidates = bases.map((base) => resolve(base, p)).filter((abs) => isInside(repo.root, abs));
+  // Typed from a subdirectory but already repo-relative: prefer the reading that exists.
+  const abs = candidates.find((c) => existsSync(c)) ?? candidates[0];
+  if (abs === undefined || abs === resolve(repo.root)) throw new GitError(`path outside repository: ${p}`);
+  if (!isInside(realish(repo.root), realish(abs))) throw new GitError(`path leads outside the repository: ${p}`);
+  return relative(repo.root, abs).split(sep).join('/');
 }
 
 /** File content at a revision (or the working tree). Returns null if the file does not exist there. */
 export function readAt(repo: Repo, rev: string, path: string): string | null {
+  // Paths reach here from the event log too (pulled notes, imports): never read outside the repo.
+  if (!isRepoRelativePath(path)) return null;
   if (rev === WORKTREE) {
+    const abs = join(repo.root, path);
     try {
-      return readFileSync(join(repo.root, path), 'utf8');
+      if (!isInside(realpathSync(repo.root), realpathSync(abs))) return null;
+      return readFileSync(abs, 'utf8');
     } catch {
       return null;
     }

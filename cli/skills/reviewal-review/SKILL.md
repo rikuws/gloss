@@ -105,7 +105,7 @@ Give the user a short summary:
 - the PR title and URL
 - the worktree path
 - notes by severity, plus the 1–3 most important findings in one line each
-- that it's open in Reviewal, with `N` / `P` (or the Step buttons) to walk through it
+- that it's open in Reviewal, with `⌥]` / `⌥[` (or the Step buttons) to walk through it
 
 ## Optional, only when the user asks
 

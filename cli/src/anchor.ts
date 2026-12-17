@@ -12,7 +12,7 @@
  * Below FUZZY_THRESHOLD the anchor is reported as orphaned (outdated).
  */
 import { createHash } from 'node:crypto';
-import { redact } from './redact.ts';
+import { redact, redactLines } from './redact.ts';
 import type { Anchor, AnchorSnapshot, Side } from './schema.ts';
 
 export const CONTEXT = 3;
@@ -40,9 +40,12 @@ export function makeSnapshot(fileLines: string[], startLine: number, endLine: nu
   if (startLine < 1 || endLine < startLine || endLine > fileLines.length) {
     throw new RangeError(`line range ${startLine}-${endLine} outside file (1-${fileLines.length})`);
   }
-  const lines = fileLines.slice(startLine - 1, endLine).map(redact);
-  const before = fileLines.slice(Math.max(0, startLine - 1 - CONTEXT), startLine - 1).map(redact);
-  const after = fileLines.slice(endLine, endLine + CONTEXT).map(redact);
+  // Redact the file as a whole first: a private key spans lines, and its inner lines carry no
+  // marker of their own.
+  const safe = redactLines(fileLines);
+  const lines = safe.slice(startLine - 1, endLine);
+  const before = safe.slice(Math.max(0, startLine - 1 - CONTEXT), startLine - 1);
+  const after = safe.slice(endLine, endLine + CONTEXT);
   return { lines, before, after, hash: snapshotHash(before, lines, after) };
 }
 
@@ -172,7 +175,8 @@ export function prepare(text: string): PreparedText {
     return hit;
   }
   const lines = splitLines(text);
-  const norm = lines.map(normalize);
+  // Compared as the snapshot was stored: with multi-line private keys redacted whole.
+  const norm = redactLines(lines).map(normalize);
   const index = new Map<string, number[]>();
   norm.forEach((l, i) => {
     const arr = index.get(l);

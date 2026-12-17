@@ -3,8 +3,10 @@
  *
  * Security model (the browser is the only client, but other local pages and processes exist):
  *  - Bound to 127.0.0.1, random port by default.
- *  - A random token is handed out in the launch URL, exchanged once for an HttpOnly SameSite=Strict
- *    cookie; every API call requires the cookie (or the X-Reviewal-Token header).
+ *  - A random token is handed out in the launch URL and exchanged for an HttpOnly SameSite=Strict
+ *    cookie named for this port (cookies are shared across ports of one host, so each viewer keeps
+ *    its own); every API call requires the cookie (or the X-Reviewal-Token header). The launch URL
+ *    stays valid for the life of the viewer, so it can be opened again; the token dies with it.
  *  - Host header must be 127.0.0.1:<port> or localhost:<port> (DNS-rebinding defence).
  *  - Mutating requests require a custom header, which forces a CORS preflight we never approve.
  *  - Strict CSP; the page loads nothing but its own two static files. No external assets.
@@ -139,8 +141,8 @@ function safeEq(a: string, b: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-function cookieToken(req: IncomingMessage): string | undefined {
-  const m = (req.headers.cookie ?? '').match(/(?:^|;\s*)ld=([a-f0-9]+)/);
+function cookieToken(req: IncomingMessage, port: number): string | undefined {
+  const m = (req.headers.cookie ?? '').match(new RegExp(`(?:^|;\\s*)rv_${port}=([a-f0-9]+)`));
   return m?.[1];
 }
 
@@ -165,12 +167,12 @@ export async function openViewer(ws: Workspace, o: ViewerOptions): Promise<Viewe
       if (req.method === 'GET' && url.pathname === '/' && qt) {
         if (!safeEq(qt, token)) return send(res, 403, 'forbidden', 'text/plain');
         res.writeHead(303, {
-          'Set-Cookie': `ld=${token}; HttpOnly; SameSite=Strict; Path=/`,
+          'Set-Cookie': `rv_${port}=${token}; HttpOnly; SameSite=Strict; Path=/`,
           Location: '/', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store',
         });
         return res.end();
       }
-      const presented = cookieToken(req) ?? (req.headers['x-reviewal-token'] as string | undefined) ?? '';
+      const presented = cookieToken(req, port) ?? (req.headers['x-reviewal-token'] as string | undefined) ?? '';
       if (!safeEq(presented, token)) return send(res, 403, 'forbidden: open the URL printed by `reviewal diff open`', 'text/plain');
 
       if (req.method === 'GET' && STATIC[url.pathname]) {
@@ -186,8 +188,9 @@ export async function openViewer(ws: Workspace, o: ViewerOptions): Promise<Viewe
       if (req.method === 'GET' && url.pathname === '/api/events') {
         res.writeHead(200, {
           'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive',
-          'Content-Security-Policy': CSP,
+          'Content-Security-Policy': CSP, 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin',
         });
+        res.on('error', () => clients.delete(res));
         res.write('retry: 1000\n\n');
         clients.add(res);
         req.on('close', () => clients.delete(res));
@@ -223,10 +226,21 @@ export async function openViewer(ws: Workspace, o: ViewerOptions): Promise<Viewe
   });
 
 
+  // A client that went away mid-write must not take the server down with it.
+  const broadcast = (chunk: string) => {
+    for (const c of clients) {
+      try {
+        if (c.destroyed || c.writableEnded) clients.delete(c);
+        else c.write(chunk);
+      } catch {
+        clients.delete(c);
+      }
+    }
+  };
   let lastVersion = ws.store.version();
   function notify(): void {
     lastVersion = ws.store.version();
-    for (const c of clients) c.write(`event: change\ndata: ${JSON.stringify({ version: lastVersion })}\n\n`);
+    broadcast(`event: change\ndata: ${JSON.stringify({ version: lastVersion })}\n\n`);
   }
   let pending: NodeJS.Timeout | undefined;
   const debounced = () => {
@@ -243,7 +257,7 @@ export async function openViewer(ws: Workspace, o: ViewerOptions): Promise<Viewe
   if (o.to === WORKTREE) tryWatch(ws.repo.root, { recursive: true }, (f) => !f.startsWith('.git') && !f.includes('node_modules'));
   // Poll fallback (also covers the store dir not existing yet).
   const poll = setInterval(() => { if (ws.store.version() !== lastVersion) notify(); }, 500);
-  const keepalive = setInterval(() => { for (const c of clients) c.write(': ping\n\n'); }, 15000);
+  const keepalive = setInterval(() => broadcast(': ping\n\n'), 15000);
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
@@ -260,13 +274,13 @@ export async function openViewer(ws: Workspace, o: ViewerOptions): Promise<Viewe
     clearTimeout(pending);
     for (const w of watchers) w.close();
     for (const c of clients) c.end();
-    await new Promise<void>((r) => server.close(() => r()));
+    // close() only stops accepting; it waits for open keep-alive sockets (a browser tab) unless
+    // they are closed too.
+    const stopped = new Promise<void>((r) => server.close(() => r()));
     server.closeAllConnections();
+    await stopped;
     resolveClosed();
   };
-  const onSig = () => { void close().then(() => process.exit(0)); };
-  process.once('SIGINT', onSig);
-  closed.then(() => process.off('SIGINT', onSig));
 
   if (o.browser) openBrowser(url);
   return { url, port, token, close, closed };
@@ -274,8 +288,11 @@ export async function openViewer(ws: Workspace, o: ViewerOptions): Promise<Viewe
 
 /** Open the system browser. Local process spawn only; no network involved. */
 export function openBrowser(url: string): void {
-  const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
-  const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
+  // Only ever a viewer's own address: nothing else is handed to the system.
+  if (!/^http:\/\/127\.0\.0\.1:\d+\/[A-Za-z0-9\/?&=#%._:-]*$/.test(url)) return;
+  const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'rundll32' : 'xdg-open';
+  // No shell on Windows (`cmd /c start` would interpret &, |, ^ and %VAR% in the URL).
+  const args = process.platform === 'win32' ? ['url.dll,FileProtocolHandler', url] : [url];
   try {
     spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
   } catch { /* headless: the URL is printed anyway */ }

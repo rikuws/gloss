@@ -275,7 +275,12 @@ export async function main(argv: string[], io: Io = { out: (s) => console.log(s)
         if (typeof v.walkthrough === 'string') o.walkthrough = v.walkthrough;
         const viewer = await openViewer(ws, o);
         io.out(json ? JSON.stringify({ url: viewer.url }) : `Reviewal viewer: ${viewer.url}\n(Ctrl-C to stop)`);
+        // Ctrl-C is this command's to handle, not the viewer library's (the MCP server and the
+        // language server use it too, and must not be exited from inside it).
+        const onSig = () => { void viewer.close(); };
+        process.once('SIGINT', onSig);
         await viewer.closed;
+        process.off('SIGINT', onSig);
         return 0;
       }
       default:

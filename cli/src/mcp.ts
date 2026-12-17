@@ -4,6 +4,7 @@
  * REVIEWAL_SESSION / REVIEWAL_MODEL if the launcher sets them.
  */
 import { randomUUID } from 'node:crypto';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -53,8 +54,22 @@ export function createMcpServer(defaultCwd: string): McpServer {
     if (process.env.REVIEWAL_MODEL) a.model = process.env.REVIEWAL_MODEL;
     return a;
   };
-  const ws = (repo?: string) => Workspace.open(repo ?? defaultCwd, actor());
-  let viewer: { url: string; key: string } | undefined;
+  // The `repo` argument may name the server's own repository, a folder inside its working
+  // directory, or another worktree of the same repository: nothing else on the machine.
+  const home = (() => { try { return Workspace.open(defaultCwd, actor()).repo; } catch { return undefined; } })();
+  const ws = (repo?: string) => {
+    const opened = Workspace.open(repo === undefined ? defaultCwd : resolve(defaultCwd, repo), actor());
+    if (repo !== undefined) {
+      const inside = (parent: string, child: string) => {
+        const rel = relative(parent, child);
+        return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep));
+      };
+      const allowed = inside(resolve(defaultCwd), opened.repo.root) || (home !== undefined && home.commonDir === opened.repo.commonDir);
+      if (!allowed) throw new Error(`repo ${repo} is outside this server's workspace`);
+    }
+    return opened;
+  };
+  let viewer: { url: string; key: string; close(): Promise<void> } | undefined;
 
   const tool = <S extends z.ZodRawShape>(name: string, description: string, shape: S,
     fn: (args: z.infer<z.ZodObject<S>>) => unknown | Promise<unknown>) => {
@@ -147,8 +162,11 @@ export function createMcpServer(defaultCwd: string): McpServer {
       from: a.from, to: a.to ?? WORKTREE, paths: a.paths ?? [], browser: a.open_browser ?? true,
     };
     if (a.walkthrough) o.walkthrough = a.walkthrough;
+    // One viewer at a time: a new diff replaces the last one instead of leaving it listening.
+    await viewer?.close().catch(() => {});
+    viewer = undefined;
     const v = await openViewer(ws(a.repo), o);
-    viewer = { url: v.url, key };
+    viewer = { url: v.url, key, close: v.close };
     return { url: v.url };
   });
 
