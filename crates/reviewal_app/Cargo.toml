@@ -21,3 +21,6 @@ regex = "1"
 reviewal_core = { path = "../reviewal_core" }
 serde_json = "1"
 tempfile = "3"
+
+[lints]
+workspace = true

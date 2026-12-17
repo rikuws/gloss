@@ -1,2 +1,2 @@
-# No Rust files are currently allowlisted above the 3000-line budget.
+# No Rust files are currently allowlisted above the 1200-line budget.
 # Add temporary paths here only with a concrete split plan.

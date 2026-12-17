@@ -1,3 +1,19 @@
 [workspace]
 resolver = "2"
 members = ["crates/reviewal_core", "crates/reviewal_app"]
+
+# Beyond clippy's defaults. CI runs clippy with `-D warnings`, so these fail the build.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+cloned_instead_of_copied = "warn"
+dbg_macro = "warn"
+explicit_iter_loop = "warn"
+implicit_clone = "warn"
+map_unwrap_or = "warn"
+redundant_clone = "warn"
+semicolon_if_nothing_returned = "warn"
+todo = "warn"
+uninlined_format_args = "warn"
+unnested_or_patterns = "warn"
