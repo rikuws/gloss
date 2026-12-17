@@ -13,15 +13,15 @@ use crate::picker::{self, Picker, PickerEvent, PickerItem};
 use crate::project_search::{self, Hit};
 use crate::review::{RepoReview, ReviewEvent, StepRef};
 use crate::settings::{settings, MAX_PANEL_WIDTH, MIN_PANEL_WIDTH};
-use crate::theme::{readable, theme, Theme, TEXT_MIN};
+use crate::theme::{readable, theme, Theme, NON_TEXT_MIN, TEXT_MIN};
 use crate::ui::{
     button, h_flex, icon, icon_button, label, readout, small, tooltip, v_flex, ButtonStyle, Icon,
 };
 use gpui::prelude::*;
 use gpui::{
-    actions, deferred, div, px, relative, Action, App, Context, Entity, FocusHandle, Focusable,
-    FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions,
-    Subscription, Window, WindowControlArea,
+    actions, deferred, div, px, relative, Action, AnyElement, App, Context, Entity, FocusHandle,
+    Focusable, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    PathPromptOptions, SharedString, Subscription, Task, Window, WindowControlArea,
 };
 use reviewal_core::{resolve_anchor, schema::Severity, PreparedText};
 use std::cell::RefCell;
@@ -30,6 +30,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+
+mod code;
 
 actions!(
     reviewal,
@@ -55,6 +57,10 @@ actions!(
         CommandPalette,
         /// Find text in every file of the project.
         FindInProject,
+        /// List the problems the language servers reported.
+        ShowProblems,
+        /// Let language servers run for this folder.
+        TrustFolder,
         /// Minimize the window.
         Minimize,
         /// Zoom the window.
@@ -119,6 +125,22 @@ fn commands() -> Vec<(&'static str, String, Box<dyn Action>)> {
             Box::new(FindInProject),
         ),
         command("editor: select all", key("A"), Box::new(fv::SelectAll)),
+        command(
+            "editor: go to definition",
+            plain("F12"),
+            Box::new(fv::GoToDefinition),
+        ),
+        command(
+            "editor: find all references",
+            plain("Shift-F12"),
+            Box::new(fv::FindReferences),
+        ),
+        command(
+            "diagnostics: show problems",
+            plain(""),
+            Box::new(ShowProblems),
+        ),
+        command("workspace: trust folder", plain(""), Box::new(TrustFolder)),
         command("editor: copy", key("C"), Box::new(fv::Copy)),
         command("editor: copy path", plain(""), Box::new(fv::CopyPath)),
         command(
@@ -172,6 +194,11 @@ pub struct Workspace {
     panel_width_default: f32,
     resizing_panel: bool,
     modal: Option<Modal>,
+    /// A short word in the status bar, until its timer clears it.
+    notice: Option<(SharedString, Task<()>)>,
+    /// The "Trust this folder?" prompt is open.
+    trust_prompt: bool,
+    places_task: Option<Task<()>>,
     focus: FocusHandle,
     _window_subscription: Subscription,
     /// Dropped and replaced when another repository is opened in this window.
@@ -202,6 +229,9 @@ impl Workspace {
             panel_width_default: settings(cx).panel_width,
             resizing_panel: false,
             modal: None,
+            notice: None,
+            trust_prompt: false,
+            places_task: None,
             focus: cx.focus_handle(),
             _window_subscription: appearance,
             _repo_subscriptions: Vec::new(),
@@ -266,6 +296,8 @@ impl Workspace {
             cx.observe(&review, |_, _, cx| cx.notify()),
             // The status bar counts the seconds of a running answer.
             cx.subscribe(&review, |_, _, _: &ReviewEvent, cx| cx.notify()),
+            // Problems in the status bar, Restricted Mode in the panel.
+            cx.observe(&review.read(cx).intel.clone(), |_, _, cx| cx.notify()),
         ];
         self._repo_subscriptions.push(cx.subscribe_in(
             &panel,
@@ -274,6 +306,10 @@ impl Workspace {
                 PanelEvent::OpenStep(step) => this.navigate_to_step(step.clone(), window, cx),
                 PanelEvent::OpenFile(path) => {
                     this.open_file(path, None, true, window, cx);
+                }
+                PanelEvent::TrustFolder => {
+                    this.trust_prompt = true;
+                    cx.notify();
                 }
             },
         ));
@@ -516,10 +552,8 @@ impl Workspace {
                 let subscription = cx.subscribe_in(
                     &view,
                     window,
-                    |this, _, event: &FileViewEvent, window, cx| match event {
-                        FileViewEvent::GoToStep(step) => {
-                            this.navigate_to_step(step.clone(), window, cx)
-                        }
+                    |this, _, event: &FileViewEvent, window, cx| {
+                        this.file_view_event(event, window, cx)
                     },
                 );
                 let tab = Tab {
@@ -849,6 +883,22 @@ impl Workspace {
                 t.muted
             }));
         }
+        // The symbols around the cursor, when a language server knows them.
+        let trail = self
+            .active_view()
+            .map(|view| view.read(cx).symbol_trail())
+            .unwrap_or_default();
+        for name in trail {
+            row = row
+                .child(icon(Icon::ChevronRight, 12., t.placeholder))
+                .child(
+                    div()
+                        .font_family(t.mono_font.clone())
+                        .text_size(px(12.))
+                        .text_color(t.muted)
+                        .child(name),
+                );
+        }
         row
     }
 
@@ -1063,12 +1113,17 @@ impl Workspace {
                     .child(format!("settings.json {problem}")),
             );
         }
+        if let Some((notice, _)) = &self.notice {
+            bar = bar.child(readout(notice.clone(), cx));
+        }
         // The keys that move a review along, always in view.
-        bar.child(div().flex_1()).child(
-            div()
-                .pr(px(6.))
-                .child(readout("⌥A ask · ⌥R resolve · ⌥[ ⌥] steps", cx)),
-        )
+        bar.child(div().flex_1())
+            .children(self.render_problem_count(cx))
+            .child(
+                div()
+                    .pr(px(6.))
+                    .child(readout("⌥A ask · ⌥R resolve · ⌥[ ⌥] steps", cx)),
+            )
     }
 }
 
@@ -1141,6 +1196,21 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &FindInProject, window, cx| this.find_in_project(window, cx)),
             )
+            .on_action(
+                cx.listener(|this, _: &ShowProblems, window, cx| this.show_problems(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &TrustFolder, _, cx| {
+                let restricted = this
+                    .review
+                    .as_ref()
+                    .is_some_and(|review| review.read(cx).intel.read(cx).restricted());
+                if restricted {
+                    this.trust_prompt = true;
+                    cx.notify();
+                } else {
+                    this.say("This folder is not in Restricted Mode".into(), cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
                 this.toggle_command_palette(window, cx)
             }))
@@ -1200,5 +1270,6 @@ impl Render for Workspace {
                     .with_priority(2),
                 )
             })
+            .children(self.render_trust_prompt(cx))
     }
 }

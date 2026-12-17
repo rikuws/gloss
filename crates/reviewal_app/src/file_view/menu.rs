@@ -122,6 +122,29 @@ impl FileView {
                 )
                 .child(separator());
         }
+        if self.has_intel(cx) {
+            menu = menu
+                .child(
+                    item("menu-definition", "Go to Definition".into(), Some("F12")).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            close(this, cx);
+                            this.go_to_definition(cx);
+                        }),
+                    ),
+                )
+                .child(
+                    item(
+                        "menu-references",
+                        "Find All References".into(),
+                        Some("⇧F12"),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        close(this, cx);
+                        this.find_references(cx);
+                    })),
+                )
+                .child(separator());
+        }
         let menu = menu
             .child(
                 item(

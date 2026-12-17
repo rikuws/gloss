@@ -5,6 +5,7 @@
 use crate::agent_run::{run_agent, RunShared};
 use crate::ask::{AgentCli, AskContext};
 use crate::git::{self, ChangedFile, ReviewBase};
+use crate::intel::Intel;
 use gpui::{App, AppContext as _, Context, Entity, EntityId, EventEmitter, Task};
 use reviewal_core::{
     schema::Severity,
@@ -76,6 +77,10 @@ pub struct RepoReview {
     /// Every file in the repository (tracked and untracked, not ignored), sorted. Listed in
     /// the background whenever git's state changes.
     pub all_files: Arc<Vec<String>>,
+    /// Language servers and their diagnostics for this folder.
+    pub intel: Entity<Intel>,
+    /// The file list the language servers were last told about.
+    intel_files: Arc<Vec<String>>,
     pub current_step: Option<StepRef>,
     /// None: review uncommitted changes against HEAD (e.g. on the default branch itself).
     pub base: Option<ReviewBase>,
@@ -133,6 +138,7 @@ impl RepoReview {
             if this
                 .update(cx, |this, cx| {
                     if this.apply_poll(snapshot) {
+                        this.share_files(cx);
                         cx.notify();
                     }
                 })
@@ -141,7 +147,10 @@ impl RepoReview {
                 break;
             }
         });
+        let intel = cx.new(|_| Intel::new(root.clone()));
         let mut this = Self {
+            intel,
+            intel_files: Arc::default(),
             root,
             store,
             state: Arc::new(State::default()),
@@ -161,6 +170,7 @@ impl RepoReview {
             _poll: poll_task,
         };
         this.reload();
+        this.share_files(cx);
         // Test hook for screenshots and UI review: preselect walkthrough step N (1-based).
         if let Some(n) = std::env::var("REVIEWAL_DEMO_STEP")
             .ok()
@@ -183,6 +193,16 @@ impl RepoReview {
             version: self.version,
             walkthrough_from: self.walkthrough().map(|w| w.range.from.clone()),
             fingerprint: self.status_fingerprint.clone(),
+        }
+    }
+
+    /// Tell the language servers' keeper which files the folder has, when that changed.
+    fn share_files(&mut self, cx: &mut Context<Self>) {
+        if !Arc::ptr_eq(&self.intel_files, &self.all_files) {
+            self.intel_files = self.all_files.clone();
+            let files = self.all_files.clone();
+            self.intel
+                .update(cx, |intel, cx| intel.set_files(files, cx));
         }
     }
 

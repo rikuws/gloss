@@ -316,15 +316,17 @@ fn code_colors(lang: &str, text: &str, dark: bool) -> Vec<LineColors> {
 
 /// One line of code as styled mono text.
 pub fn code_line(text: &str, colors: &LineColors, t: &Theme) -> StyledText {
-    code_line_marked(text, colors, &[], t)
+    code_line_marked(text, colors, &[], &[], t)
 }
 
-/// A line of code with background marks (search matches) laid under its syntax colours.
-/// `marks` are sorted, non-overlapping byte ranges.
+/// A line of code with background marks (search matches, the selection) laid under its
+/// syntax colours and wavy underlines (diagnostics) drawn below. `marks` and `underlines`
+/// are sorted, non-overlapping byte ranges.
 pub fn code_line_marked(
     text: &str,
     colors: &LineColors,
     marks: &[(std::ops::Range<usize>, Hsla)],
+    underlines: &[(std::ops::Range<usize>, Hsla)],
     t: &Theme,
 ) -> StyledText {
     let mono: Font = font(t.mono_font.clone());
@@ -339,7 +341,7 @@ pub fn code_line_marked(
     for (r, _) in colors.iter().filter(|(r, _)| ok(r)) {
         cuts.extend([r.start, r.end]);
     }
-    for (r, _) in marks.iter().filter(|(r, _)| ok(r)) {
+    for (r, _) in marks.iter().chain(underlines).filter(|(r, _)| ok(r)) {
         cuts.extend([r.start, r.end]);
     }
     cuts.sort_unstable();
@@ -354,17 +356,23 @@ pub fn code_line_marked(
             .filter(|(r, _)| r.start <= start && end <= r.end)
             .map(|(_, c)| *c)
     };
-    let (mut color_at, mut mark_at) = (0, 0);
+    let (mut color_at, mut mark_at, mut underline_at) = (0, 0, 0);
     for pair in cuts.windows(2) {
         let (start, end) = (pair[0], pair[1]);
         let color = covering(colors, &mut color_at, start, end).unwrap_or(t.text);
         let background = covering(marks, &mut mark_at, start, end);
+        let underline =
+            covering(underlines, &mut underline_at, start, end).map(|color| gpui::UnderlineStyle {
+                thickness: px(1.),
+                color: Some(color),
+                wavy: true,
+            });
         runs.push(TextRun {
             len: end - start,
             font: mono.clone(),
             color,
             background_color: background,
-            underline: None,
+            underline,
             strikethrough: None,
         });
     }
@@ -461,9 +469,9 @@ mod tests {
         let colors: LineColors = vec![(0..5, t.syntax.keyword), (16..18, t.syntax.constant)];
         let marks = vec![(6..13, t.signal)];
         // Building must not panic on multi-byte text, and bad ranges are ignored.
-        let _ = code_line_marked(text, &colors, &marks, &t);
-        let _ = code_line_marked(text, &vec![(0..400, t.text)], &[(7..8, t.signal)], &t);
-        let _ = code_line_marked("", &LineColors::new(), &[], &t);
+        let _ = code_line_marked(text, &colors, &marks, &[(2..5, t.error)], &t);
+        let _ = code_line_marked(text, &vec![(0..400, t.text)], &[(7..8, t.signal)], &[], &t);
+        let _ = code_line_marked("", &LineColors::new(), &[], &[(0..9, t.error)], &t);
     }
 
     #[test]

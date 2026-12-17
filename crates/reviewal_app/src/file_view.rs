@@ -20,10 +20,10 @@ use crate::ui::{
 };
 use gpui::prelude::*;
 use gpui::{
-    actions, anchored, canvas, deferred, div, list, px, AnyElement, App, ClipboardItem, Context,
-    DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, ListAlignment,
-    ListOffset, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
-    ScrollWheelEvent, Subscription, Task, Window,
+    actions, anchored, canvas, deferred, div, list, point, px, AnyElement, App, ClipboardItem,
+    Context, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+    Point, ScrollWheelEvent, Subscription, Task, Window,
 };
 use reviewal_core::{
     blame::Attribution, resolve_anchor, schema::Severity, state::Status, Actor, ActorKind,
@@ -36,6 +36,7 @@ use std::time::{Duration, SystemTime};
 mod asking;
 mod blame;
 mod cards;
+mod code;
 mod find;
 mod menu;
 mod scrollbar;
@@ -76,6 +77,10 @@ actions!(
         SelectToEnd,
         SelectAll,
         Copy,
+        /// Go to where the name under the cursor is defined.
+        GoToDefinition,
+        /// List every use of the name under the cursor.
+        FindReferences,
         /// Find in this file.
         Find,
         CopyPath,
@@ -87,6 +92,17 @@ actions!(
 
 pub enum FileViewEvent {
     GoToStep(StepRef),
+    /// Go to a place the language server named (a definition).
+    Open(crate::lsp::types::Location),
+    /// Several places to choose from (definitions, references).
+    Places {
+        title: &'static str,
+        places: Vec<crate::lsp::types::Location>,
+    },
+    /// A short word for the status bar ("No definition found").
+    Notice(String),
+    /// The symbols around the cursor may have changed.
+    TrailChanged,
 }
 
 /// The file as loaded: its lines, their colours and its diff against the review base.
@@ -235,12 +251,24 @@ pub struct FileView {
     remote: Option<String>,
     blame_hover: Option<blame::BlameHover>,
     pending_reveal: Option<u32>,
+    /// The column (in the protocol's UTF-16 units) the cursor goes to once the line is shown.
+    pending_character: Option<u32>,
+    intel: Entity<crate::intel::Intel>,
+    symbols: Vec<crate::lsp::types::Symbol>,
+    symbols_task: Option<Task<()>>,
+    /// Diagnostics by 0-based line, as ranges of the displayed text.
+    problems: HashMap<usize, Vec<code::Problem>>,
+    places_task: Option<Task<()>>,
+    hover: Option<code::CodeHover>,
+    /// The word the pointer is resting on, on its way to a hover: (line, word, where).
+    resting: Option<(u32, Range<usize>, Point<Pixels>)>,
+    resting_task: Option<Task<()>>,
     find: Option<FindBar>,
     /// Where the right-click menu is open, in window coordinates.
     menu: Option<Point<Pixels>>,
     /// A scrollbar drag in progress: (pointer y at the start, scroll offset at the start).
     scroll_drag: Option<(Pixels, Pixels)>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
     _watch: Task<()>,
 }
 
@@ -448,6 +476,8 @@ impl FileView {
             }
         });
         let stamp = file_stamp(&review.read(cx).root.join(&path));
+        let intel = review.read(cx).intel.clone();
+        let intel_events = Self::watch_intel(&intel, cx);
         let mut this = Self {
             review,
             path,
@@ -481,10 +511,19 @@ impl FileView {
             remote: None,
             blame_hover: None,
             pending_reveal: None,
+            pending_character: None,
+            intel,
+            symbols: Vec::new(),
+            symbols_task: None,
+            problems: HashMap::new(),
+            places_task: None,
+            hover: None,
+            resting: None,
+            resting_task: None,
             find: None,
             menu: None,
             scroll_drag: None,
-            _subscriptions: [subscription, progress],
+            _subscriptions: [subscription, progress, intel_events],
             _watch: watch,
         };
         // The scrollbar thumb follows the list.
@@ -523,6 +562,7 @@ impl FileView {
                 this.loading = None;
                 this.blame_generation = None;
                 this.schedule_commits(cx);
+                this.sync_document(cx);
                 this.refresh(cx);
                 this.refresh_find(cx);
                 if let Some(line) = this.pending_reveal.take() {
@@ -582,6 +622,7 @@ impl FileView {
             return;
         }
         self.set_cursor(Pos::new(line, 0));
+        self.settle_revealed_column();
         if let Some(ix) = self.rows.iter().position(|r| *r == Row::Line(line)) {
             // Leave a few code lines above for context, but never a whole card.
             let mut top = ix;
@@ -910,6 +951,8 @@ impl FileView {
             head,
         });
         self.reveal_cursor();
+        self.end_hover();
+        cx.emit(FileViewEvent::TrailChanged);
         cx.notify();
     }
 
@@ -993,6 +1036,13 @@ impl FileView {
             _ => Selection::caret(pos),
         });
         self.dragging = event.click_count == 1;
+        self.end_hover();
+        cx.emit(FileViewEvent::TrailChanged);
+        // ⌘-click (Ctrl-click elsewhere) follows the name to its definition.
+        if event.modifiers.secondary() && event.click_count == 1 {
+            self.dragging = false;
+            self.go_to_definition(cx);
+        }
         cx.notify();
     }
 
@@ -1215,7 +1265,7 @@ impl FileView {
         let blame = is_cursor
             .then(|| self.render_blame_hint(n, t, cx))
             .flatten();
-        let styled = code_line_marked(text, colors, &marks, t);
+        let styled = code_line_marked(text, colors, &marks, &self.problem_marks(ix, t), t);
         // The laid-out text answers "which character is under the pointer" and "where does
         // the cursor go", whatever the font, the sideways scroll or the wrapping.
         let layout = styled.layout().clone();
@@ -1263,6 +1313,15 @@ impl FileView {
                 if this.dragging {
                     let pos = this.position_at(n, &moved, event.position);
                     this.line_mouse_move(pos, event, cx)
+                } else if event.pressed_button.is_none() {
+                    let over = moved.index_for_position(event.position).ok();
+                    this.pointer_over_code(n, over, event.position, cx);
+                }
+            }))
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                if !*over {
+                    this.resting = None;
+                    this.leave_hover(cx);
                 }
             }))
             .on_mouse_down(
@@ -1305,7 +1364,7 @@ impl FileView {
         self.code_row(t)
             .bg(blend(t.deleted.opacity(0.13), t.editor))
             .child(self.gutter(None, None, Some(t.deleted), false, t))
-            .child(self.code_cell(code_line_marked(&text, colors, &marks, t), None, None))
+            .child(self.code_cell(code_line_marked(&text, colors, &marks, &[], t), None, None))
             .into_any_element()
     }
 
@@ -1386,6 +1445,8 @@ impl Render for FileView {
             .on_action(moves::<SelectToStart>(Motion::Start, true, cx))
             .on_action(moves::<SelectToEnd>(Motion::End, true, cx))
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.select_all(cx)))
+            .on_action(cx.listener(|this, _: &GoToDefinition, _, cx| this.go_to_definition(cx)))
+            .on_action(cx.listener(|this, _: &FindReferences, _, cx| this.find_references(cx)))
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
             .on_action(cx.listener(|this, _: &Find, window, cx| this.open_find(window, cx)))
             .on_action(cx.listener(|this, _: &CopyPath, _, cx| this.copy_path(cx)))
@@ -1408,7 +1469,8 @@ impl Render for FileView {
                 }),
             )
             .children(self.render_find_bar(&t, cx))
-            .children(self.menu.map(|position| self.render_menu(position, &t, cx)));
+            .children(self.menu.map(|position| self.render_menu(position, &t, cx)))
+            .children(self.render_hover(&t, cx));
         match &self.doc {
             None => shell.child(div().p(px(16.)).child(readout("Loading…", cx))),
             Some(doc) if !doc.exists && doc.hunks.is_empty() => shell.child(

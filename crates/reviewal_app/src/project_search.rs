@@ -55,6 +55,37 @@ pub fn search(
     hits
 }
 
+/// The text of the given (path, 1-based line) places, for lists of places found elsewhere
+/// (references, definitions). A place whose file or line cannot be read keeps an empty text.
+pub fn lines(root: &Path, places: &[(String, u32)]) -> Vec<Hit> {
+    let mut files: std::collections::HashMap<&str, Option<String>> =
+        std::collections::HashMap::new();
+    places
+        .iter()
+        .take(MAX_HITS)
+        .map(|(path, line)| {
+            let text = files
+                .entry(path)
+                .or_insert_with(|| {
+                    let file = root.join(path);
+                    let small = std::fs::metadata(&file).is_ok_and(|m| m.len() <= MAX_FILE_BYTES);
+                    small
+                        .then(|| std::fs::read(&file).ok())
+                        .flatten()
+                        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                })
+                .as_deref()
+                .and_then(|text| text.lines().nth((*line as usize).checked_sub(1)?))
+                .unwrap_or("");
+            Hit {
+                path: path.clone(),
+                line: *line,
+                text: text.trim().chars().take(MAX_SHOWN_CHARS).collect(),
+            }
+        })
+        .collect()
+}
+
 fn search_text(path: &str, text: &str, query: &str, hits: &mut Vec<Hit>) {
     let exact = query.chars().any(char::is_uppercase);
     let needle = if exact {
@@ -120,6 +151,10 @@ mod tests {
         );
         assert!(search(&dir, &files, "needle", &|| true).is_empty());
         assert!(search(&dir, &files, "  ", &|| false).is_empty());
+        let places = [("src/a.ts".to_string(), 2), ("gone.ts".to_string(), 1)];
+        let found = lines(&dir, &places);
+        assert_eq!(found[0].text, "two needle");
+        assert_eq!((found[1].line, found[1].text.as_str()), (1, ""));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

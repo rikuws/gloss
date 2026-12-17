@@ -12,7 +12,9 @@ mod ask;
 mod file_view;
 mod git;
 mod input;
+mod intel;
 mod launch;
+mod lsp;
 mod markdown;
 mod panel;
 mod picker;
@@ -174,6 +176,9 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-end", fv::SelectToEnd, Some("FileView")),
         KeyBinding::new("secondary-a", fv::SelectAll, Some("FileView")),
         KeyBinding::new("secondary-f", fv::Find, Some("FileView")),
+        KeyBinding::new("f12", fv::GoToDefinition, Some("FileView")),
+        KeyBinding::new("shift-f12", fv::FindReferences, Some("FileView")),
+        KeyBinding::new("alt-shift-f12", fv::FindReferences, Some("FileView")),
     ]);
 }
 
@@ -218,6 +223,9 @@ fn menus() -> Vec<Menu> {
             name: "Go".into(),
             items: vec![
                 MenuItem::action("Go to File…", ws::FileFinder),
+                MenuItem::action("Go to Definition", file_view::GoToDefinition),
+                MenuItem::action("Find All References", file_view::FindReferences),
+                MenuItem::action("Show Problems", ws::ShowProblems),
                 MenuItem::separator(),
                 MenuItem::action("Next Tab", ws::NextTab),
                 MenuItem::action("Previous Tab", ws::PreviousTab),

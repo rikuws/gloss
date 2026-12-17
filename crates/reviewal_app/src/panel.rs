@@ -7,7 +7,8 @@ use crate::review::{byline, color_slot, when, RepoReview, StepRef};
 use crate::theme::{readable, theme, NON_TEXT_MIN, TEXT_MIN};
 use crate::tree::{self, TreeRow};
 use crate::ui::{
-    avatar, h_flex, icon, keep_last_word, label, overline, readout, small, tooltip, v_flex, Icon,
+    avatar, button, h_flex, icon, keep_last_word, label, overline, readout, small, tooltip, v_flex,
+    ButtonStyle, Icon,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -37,6 +38,8 @@ actions!(
 pub enum PanelEvent {
     OpenStep(StepRef),
     OpenFile(String),
+    /// "Trust Folder…" on the Restricted Mode notice.
+    TrustFolder,
 }
 
 #[derive(Clone, PartialEq)]
@@ -62,7 +65,7 @@ pub struct ReviewPanel {
     selected: Option<usize>,
     /// Navigable items as of the last render, used by the key handlers.
     nav: Vec<NavItem>,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl EventEmitter<PanelEvent> for ReviewPanel {}
@@ -75,7 +78,11 @@ impl Focusable for ReviewPanel {
 
 impl ReviewPanel {
     pub fn new(review: Entity<RepoReview>, cx: &mut Context<Self>) -> Self {
-        let subscription = cx.observe(&review, |_, _, cx| cx.notify());
+        let intel = review.read(cx).intel.clone();
+        let subscriptions = [
+            cx.observe(&review, |_, _, cx| cx.notify()),
+            cx.observe(&intel, |_, _, cx| cx.notify()),
+        ];
         Self {
             review,
             focus: cx.focus_handle(),
@@ -88,7 +95,7 @@ impl ReviewPanel {
             tree_scroll: UniformListScrollHandle::new(),
             selected: None,
             nav: Vec::new(),
-            _subscription: subscription,
+            _subscriptions: subscriptions,
         }
     }
 
@@ -369,6 +376,51 @@ impl Render for ReviewPanel {
             .max_h(relative(0.55))
             .overflow_y_scroll()
             .pb(px(8.));
+
+        // ---- Restricted Mode: language servers stay off until the folder is trusted
+        if review.intel.read(cx).restricted() {
+            header = header.child(
+                v_flex()
+                    .mx(px(8.))
+                    .mt(px(8.))
+                    .p(px(8.))
+                    .gap(px(4.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(t.border_variant)
+                    .bg(t.editor)
+                    .child(
+                        h_flex()
+                            .gap(px(6.))
+                            .child(icon(
+                                Icon::AlertTriangle,
+                                13.,
+                                readable(t.warning, t.editor, NON_TEXT_MIN),
+                            ))
+                            .child(
+                                small("Code intelligence is off").font_weight(FontWeight::SEMIBOLD),
+                            ),
+                    )
+                    .child(
+                        small(
+                            "This folder is in Restricted Mode, so go to definition, references \
+                             and hover info don't work until you trust it.",
+                        )
+                        .text_color(t.muted),
+                    )
+                    .child(
+                        h_flex().pt(px(2.)).child(
+                            button("trust-folder", "Trust Folder…")
+                                .style(ButtonStyle::Outlined)
+                                .tooltip("See what trusting allows, then trust this folder")
+                                .build(cx)
+                                .on_click(
+                                    cx.listener(|_, _, _, cx| cx.emit(PanelEvent::TrustFolder)),
+                                ),
+                        ),
+                    ),
+            );
+        }
 
         // ---- walkthrough
         if let Some(w) = review.walkthrough() {

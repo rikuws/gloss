@@ -16,7 +16,7 @@ gaps from the list below and re-measures.
 
 ## Score
 
-Round 7 (2026-12-17): **35 of 48 items match, 9 are partial, 4 are missing.**
+Round 8 (2026-12-17): **38 of 48 items match, 9 are partial, 1 is missing.**
 Round 6 (2026-12-17): 32 of 48 match, 11 partial, 5 missing.
 Round 5 (2026-12-17): 30 of 48 match, 12 partial, 6 missing.
 Round 4 (2026-12-17): 28 of 48 match, 11 partial, 9 missing.
@@ -54,15 +54,15 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 9 | Review bar: Δ, title, `head → base`, 72×2 progress rule, `2 / 3`, ←, filled "Next step ⌥]" / "Start review" / "Last step" | ✓ | |
 | 10 | Next drops to outlined while a question is being written | ✓ | |
 | 11 | Status bar: open notes, blockers, warnings, "Claude answering · 12s", key readout | ✓ | |
-| 12 | Diagnostics in the status bar | ✗ | Needs language servers (item 36). |
+| 12 | Diagnostics in the status bar | ✓ | Error and warning counts; a click lists every problem. |
 | 13 | Tabs | ◐ | Preview tabs (italic), close on hover, ⌘W. No reorder, no split panes, no pinned tabs. |
-| 14 | Breadcrumbs | ◐ | Path only; no symbol trail. |
+| 14 | Breadcrumbs | ✓ | Path, then the enclosing symbols when a language server runs. |
 | 15 | Menus: File, Edit, View, Go, Review, Window, Help | ◐ | All seven exist; Window has Minimize and Zoom, Help has the command palette and settings (no telemetry or licence items). Not seen on macOS yet. |
 | 16 | Reviewal Night / Day following the system | ✓ | Same values as `reviewal.json`; `REVIEWAL_THEME` overrides. |
 | 17 | Geist and Geist Mono bundled | ✓ | |
 | 18 | Scrollbars | ◐ | Our own thumb in the file view, draggable, with added, removed and note marks on the track. The review panel shows a thumb that cannot be dragged yet. |
 | 19 | Resizable panel, dock left or right | ✓ | Drag the panel's edge (200 to 640 px), double-click for the default. `review_panel.dock` puts it left or right; the dragged width is remembered between launches. |
-| 20 | Restricted-mode notice with "Trust Folder…" | ✗ | Only meaningful with language servers. |
+| 20 | Restricted-mode notice with "Trust Folder…" | ✓ | Card in the panel and a confirmation; trusted folders are remembered. |
 
 ### Review panel
 
@@ -88,13 +88,13 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 33 | Resolved strip with Reopen | ✓ | |
 | 34 | Step marker row above the current step | ✓ | |
 | 35 | Author ribbon from agent blame, falling back to note ranges | ✓ | |
-| 36 | Language servers: go to definition, references, hover, diagnostics | ✗ | The old Remiss app has an LSP client of our own to build on. |
+| 36 | Language servers: go to definition, references, hover, diagnostics | ◐ | All four work with a server found on PATH (rust-analyzer, typescript-language-server, pyright, gopls, clangd). Nothing is downloaded, and a definition outside the folder is named, not opened. Checked with TypeScript only. |
 | 37 | Inline blame on the cursor line, pop-over with All / Threads / Commits | ✓ | An agent's line names the agent, model and time; any other committed line names the commit's author. Resting on the hint opens the pop-over with All / Threads / Commits. "Open commit" opens the commit's page on the host, not an in-app commit view. |
 | 38 | Ask: composer in a card or under the selection, Switch agent, streamed answer, Stop, Try again, Dismiss | ✓ | Agents run exactly as in Reviewal (read-only, non-interactive). |
 | 39 | Composer input | ✓ | Wraps long questions; click, drag, double and triple click, Shift and word keys select; cut, copy, paste. Typing goes through the platform's text input, so dead keys and input methods compose in place (built to the interface, not yet tried with a real input method). No undo. |
 | 40 | ⌥A, ⌥R, ⌥[ and ⌥] | ✓ | |
 | 41 | Character-level cursor and selection, copy | ✓ | Click, drag, double click (word), triple click (line); arrows, ⌥ or Ctrl arrows by word, Home and End, ⌘↑ and ⌘↓, all with Shift to extend; select all; copy keeps the file's tabs. Removed lines cannot be selected. |
-| 42 | Right-click menu: Ask, navigation, Copy, Copy Permalink, File History, Reveal | ◐ | Ask, Copy, Copy Path, Copy Permalink to Line, Find in File, Reveal. Missing: Go to Definition and References (need a language server), File History. |
+| 42 | Right-click menu: Ask, navigation, Copy, Copy Permalink, File History, Reveal | ◐ | Ask, Go to Definition, Find All References, Copy, Copy Path, Copy Permalink to Line, Find in File, Reveal. Missing: File History. |
 | 43 | Find in file, find in project | ◐ | Find in file (⌘F, Enter and Shift-Enter, match count) with match case, whole word and regular expression toggles. Find in project (⌘⇧F) lists matching lines and opens the one chosen. Missing: a results tab with context, and regex or path filters in project search. |
 | 44 | Soft wrap and horizontal scrolling for long lines | ✓ | Shift-wheel or a sideways swipe scrolls long lines; `soft_wrap: "editor_width"` wraps them instead. |
 
