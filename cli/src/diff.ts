@@ -28,7 +28,9 @@ export interface FileDiff {
 
 /** Run `git diff` between two revisions (to may be WORKTREE) and parse it. */
 export function gitDiff(repo: Repo, from: string, to: string, paths: string[] = [], context = 3): FileDiff[] {
-  const args = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--find-renames', `-U${context}`, from];
+  // The prefixes are spelled out: `diff.noprefix` and `diff.mnemonicPrefix` in a person's git
+  // config would otherwise drop or rename the a/ and b/ that the parser strips.
+  const args = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--find-renames', '--src-prefix=a/', '--dst-prefix=b/', `-U${context}`, from];
   if (to !== WORKTREE) args.push(to);
   args.push('--', ...paths);
   return parseUnifiedDiff(git(repo.root, args));
