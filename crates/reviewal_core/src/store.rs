@@ -1,5 +1,5 @@
 //! The append-only event log at `<git-common-dir>/reviewal/events.jsonl`, shared with the
-//! `reviewal` CLI and MCP server. Same lock protocol as `src/store.ts`: an `events.lock` file
+//! `reviewal` CLI and MCP server. Same lock protocol as `cli/src/store.ts`: an `events.lock` file
 //! created with O_EXCL, stale after 10 s, and each batch written with a single append.
 
 use crate::schema::Event;
@@ -65,12 +65,14 @@ fn migrate_legacy_refs(cwd: &Path) {
     }
 }
 
+/// What [`EventStore::read`] found in the log.
 pub struct ReadResult {
     pub events: Vec<Event>,
     /// (1-based line, error) for lines that could not be parsed (torn writes, future versions).
     pub skipped: Vec<(usize, String)>,
 }
 
+/// The event log of one repository.
 #[derive(Clone, Debug)]
 pub struct EventStore {
     dir: PathBuf,
@@ -95,10 +97,12 @@ impl EventStore {
         Ok(Self::at(dir))
     }
 
+    /// The store in `dir` (a `reviewal` folder), without looking for a repository or migrating.
     pub fn at(dir: PathBuf) -> Self {
         Self { dir }
     }
 
+    /// The log file, `events.jsonl`. It may not exist yet.
     pub fn path(&self) -> PathBuf {
         self.dir.join("events.jsonl")
     }
@@ -111,6 +115,8 @@ impl EventStore {
         }
     }
 
+    /// Read every event. A missing log is empty; lines that cannot be parsed are reported in
+    /// `skipped`, and an event id seen twice is kept once.
     pub fn read(&self) -> anyhow::Result<ReadResult> {
         // Bytes, not a string: a write torn inside a multi-byte character spoils its own line
         // only, never the whole log.
@@ -145,6 +151,7 @@ impl EventStore {
         Ok(ReadResult { events, skipped })
     }
 
+    /// Validate `events` and append them under the lock, in one write.
     pub fn append(&self, events: &[Event]) -> anyhow::Result<()> {
         if events.is_empty() {
             return Ok(());
