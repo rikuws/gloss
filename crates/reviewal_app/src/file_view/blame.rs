@@ -138,9 +138,9 @@ impl FileView {
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<gpui::Div>> {
         let ix = (line as usize).checked_sub(1)?;
-        let attribution = self.blame.get(ix).cloned().flatten();
-        let commit = self.commits.get(ix).cloned().flatten();
-        let (mark, who) = match (&attribution, &commit) {
+        let attribution = self.blame.get(ix).and_then(Option::as_ref);
+        let commit = self.commits.get(ix).and_then(Option::as_deref);
+        let (mark, who) = match (attribution, commit) {
             (Some(a), _) => (
                 div()
                     .size(px(7.))
@@ -188,8 +188,8 @@ impl FileView {
         &self,
         line: u32,
         tab: Tab,
-        attribution: Option<Attribution>,
-        commit: Option<std::sync::Arc<git::Commit>>,
+        attribution: Option<&Attribution>,
+        commit: Option<&git::Commit>,
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -200,8 +200,7 @@ impl FileView {
             .iter()
             .map(|&ix| self.render_blame_thread(ix, t, cx))
             .collect();
-        let commit_row = (commits > 0)
-            .then(|| self.render_blame_commit(commit.as_deref(), attribution.as_ref(), t));
+        let commit_row = (commits > 0).then(|| self.render_blame_commit(commit, attribution, t));
         let mut list = v_flex().gap(px(4.));
         list = match tab {
             Tab::Threads => list.children(thread_rows),
