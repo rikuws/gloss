@@ -94,9 +94,9 @@ reviewal --agent copilot-cli --model <m> annotate add path/to/file.ts:42-47 --re
 reviewal open          # this worktree in its own window, at walkthrough step 1
 ```
 
-- If the IDE is already running, the request is handed to it and opens in a new window, or in the
+- If Reviewal is already running, the request is handed to it and opens in a new window, or in the
   existing window for this worktree.
-- If `reviewal open` says the IDE is not found, tell the user, and offer
+- If `reviewal open` says Reviewal is not found, tell the user, and offer
   `reviewal diff open "origin/<base>"` (the web viewer) instead.
 
 ## 6. Report back
