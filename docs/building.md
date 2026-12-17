@@ -72,8 +72,11 @@ to look at or take a screenshot of:
 | `REVIEWAL_WINDOW_SIZE=<w>x<h>` | The window's size. |
 | `REVIEWAL_SOCKET_DIR=<dir>` | Where the single-instance socket goes, so a test instance does not hand its launch to yours. |
 
-Point `XDG_CONFIG_HOME` and `XDG_STATE_HOME` at scratch folders to keep a test instance away
-from your own settings and state. On a Linux machine without a display, run under Xvfb with a
+Point `XDG_CONFIG_HOME` at a scratch folder to keep a test instance away from your own
+settings, on macOS and Linux. `XDG_STATE_HOME` does the same for state (the panel width and
+trusted folders) on Linux only: on macOS state is always
+`~/Library/Application Support/Reviewal/state.json`, so a test instance there shares it with
+yours unless you run it with `HOME` set to a scratch folder. On a Linux machine without a display, run under Xvfb with a
 window manager (GPUI draws nothing without one).
 
 ## Conventions

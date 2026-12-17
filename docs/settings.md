@@ -57,7 +57,7 @@ never downloads one: it uses what is already on your PATH, and only after you tr
 
 ## Keys
 
-⌘ below is Ctrl on Linux and Windows. The command palette lists every command with its key.
+On Linux and Windows, ⌘ below is Ctrl, ⌥ is Alt, ⇧ is Shift and ⌃ is Ctrl. The command palette lists every command with its key.
 
 | Key | Does |
 | --- | --- |
