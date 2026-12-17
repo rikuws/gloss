@@ -189,6 +189,30 @@ pub struct Invocation {
     pub answer_file: Option<PathBuf>,
 }
 
+/// The name an answer's own folder starts with: what `agent_run` removes with the answer.
+pub const ANSWER_DIR_PREFIX: &str = "reviewal-ask-";
+
+/// Where an agent is told to write its answer: a file in a folder of its own that only this
+/// user can open. The temp folder is shared with every user on Linux, and the answer quotes
+/// private code.
+fn answer_path() -> PathBuf {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(ANSWER_DIR_PREFIX);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Private from the moment it exists, whatever the umask.
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    match builder.tempdir() {
+        Ok(dir) => dir.keep().join("answer.md"),
+        Err(_) => std::env::temp_dir().join(format!(
+            "{ANSWER_DIR_PREFIX}{}.md",
+            reviewal_core::write::new_id("")
+        )),
+    }
+}
+
 /// Read-only, non-interactive invocation of `agent` in `root`.
 pub fn invocation(agent: &AgentCli, root: &Path, prompt: &str) -> Invocation {
     let mut command = Command::new(&agent.path);
@@ -219,10 +243,7 @@ pub fn invocation(agent: &AgentCli, root: &Path, prompt: &str) -> Invocation {
             }
         }
         AgentKind::Codex => {
-            let file = std::env::temp_dir().join(format!(
-                "reviewal-ask-{}.md",
-                reviewal_core::write::new_id("")
-            ));
+            let file = answer_path();
             command
                 .args([
                     "exec",
@@ -407,6 +428,19 @@ mod tests {
         assert!(p.contains("--- claude-code:\nLength check leaks length."));
         assert!(p.trim_end().ends_with("Is that a real risk?"));
         assert!(p.contains("Do not modify files"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_answer_is_written_where_only_this_user_can_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let file = answer_path();
+        let dir = file.parent().unwrap();
+        let mode = std::fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+        assert!(!file.exists(), "the agent creates the file itself");
+        assert_ne!(answer_path(), file, "each question has its own");
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]

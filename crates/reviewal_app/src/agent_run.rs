@@ -26,13 +26,21 @@ impl RunShared {
     }
 }
 
-/// Removes the file an agent writes its answer to, however the run ends: it holds private code.
+/// Removes the file an agent writes its answer to, however the run ends: it holds private
+/// code. The folder made for it (see `ask::answer_path`) goes with it.
 struct AnswerFile(Option<PathBuf>);
 
 impl Drop for AnswerFile {
     fn drop(&mut self) {
-        if let Some(path) = &self.0 {
-            let _ = std::fs::remove_file(path);
+        let Some(path) = &self.0 else { return };
+        let _ = std::fs::remove_file(path);
+        let own_folder = path.parent().filter(|dir| {
+            dir.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(ask::ANSWER_DIR_PREFIX))
+        });
+        if let Some(dir) = own_folder {
+            let _ = std::fs::remove_dir(dir);
         }
     }
 }
@@ -301,5 +309,22 @@ mod tests {
         assert!(matches!(err, RunError::Stopped));
         assert!(started.elapsed() < std::time::Duration::from_secs(10));
         assert!(!file.exists());
+    }
+
+    #[test]
+    fn the_answers_own_folder_goes_with_it() {
+        let dir = tempfile::Builder::new()
+            .prefix(ask::ANSWER_DIR_PREFIX)
+            .tempdir()
+            .unwrap()
+            .keep();
+        let file = dir.join("answer.md");
+        std::fs::write(&file, "the answer").unwrap();
+        let shared = Arc::new(Mutex::new(RunShared::default()));
+        let mut ok = Command::new(std::env::current_exe().unwrap());
+        ok.arg("--list");
+        let out = run_command(ok, None, Some(file.clone()), &shared).unwrap();
+        assert_eq!(out, "the answer");
+        assert!(!file.exists() && !dir.exists());
     }
 }
