@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "description": "Local-first agent code-review workspace: anchored notes, walkthroughs and agent blame stored in your git repo.",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "type": "module",
   "bin": { "reviewal": "dist/cli.js", "localdelta": "dist/cli.js" },
   "files": ["dist", "README.md", "LICENSE"],

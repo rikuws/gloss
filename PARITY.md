@@ -42,7 +42,7 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 4 | Live reload: event log and git state polled every 700 ms off the main thread | ✓ | Open files also reload when they change on disk. |
 | 5 | Review base: walkthrough start, else merge base with the default branch, else HEAD | ✓ | |
 | 6 | No telemetry, no updater | ◐ | The new app has no network code at all. The old Remiss app still links Sentry until it is removed. |
-| 7 | `reviewal` CLI, MCP server, LSP, web viewer, Copilot skills | ✓ | `cli/` moved over as it was, without the Zed editor extension (`cli/editors/zed`). Its docs still describe that extension. |
+| 7 | `reviewal` CLI, MCP server, LSP, web viewer, Copilot skills | ✓ | `cli/` moved over without the editor extension for the old fork or the docs about it. |
 | 8 | `reviewal open <path>:<line>` opens the app at a line | ✓ | A second launch hands its request to the running window over a local Unix socket. On Windows each launch opens its own window. |
 
 ### Window chrome

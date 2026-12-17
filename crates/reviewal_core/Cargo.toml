@@ -3,6 +3,7 @@ name = "reviewal_core"
 version = "0.1.0"
 edition = "2021"
 publish = false
+license = "MIT"
 description = "Review store, reducer and content-based anchors (schema v1, shared with the TypeScript CLI)."
 
 [lib]

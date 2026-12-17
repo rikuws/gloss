@@ -1,7 +1,7 @@
 /**
- * Language server that surfaces Reviewal notes in any LSP editor (Zed, VS Code, JetBrains via LSP4IJ, Neovim…).
+ * Language server that surfaces Reviewal notes in any LSP editor (VS Code, JetBrains via LSP4IJ, Neovim…).
  *
- * Zed extensions cannot draw custom UI, so everything reaches the editor through standard LSP surfaces:
+ * Editors differ in what custom UI they allow, so everything goes through standard LSP surfaces:
  *  - inlay hints (end of line): "💬 claude-code with opus: <message> · View thread ›" for open notes,
  *    "🤖 claude-code · opus · 2 hours ago" agent blame, walkthrough steps and highlight labels.
  *    Each hint carries a Markdown tooltip with the full thread.
@@ -110,7 +110,7 @@ export function notesForDocument(state: State, path: string, text: string, opts:
   const out: NoteAt[] = [];
   const lines = prepare(text).lines;
   const eol = (line: number) => lines[line - 1]?.length ?? 0;
-  // LSP positions are uinteger (< 2^31) and Zed parses them as u32: never send a sentinel like
+  // LSP positions are uinteger (< 2^31) and strict clients parse them as u32: never send a sentinel like
   // MAX_SAFE_INTEGER for "end of line". JS string length is in UTF-16 units, as LSP expects by default.
   const range = (at: Resolved) => ({
     start: { line: at.startLine - 1, character: (at.startCol ?? 1) - 1 },
@@ -275,7 +275,7 @@ export function startLanguageServer(connection: Connection): void {
   };
   const refreshAll = (ctx: RepoCtx) => {
     for (const d of documents.all()) if (ctxFor(d.uri)?.ctx === ctx) schedule(d, 20);
-    // Ask the editor to re-request hints/lenses (Zed and VS Code support refresh).
+    // Ask the editor to re-request hints/lenses (editors that support refresh do).
     void connection.languages.inlayHint.refresh().catch(() => {});
     void connection.sendRequest('workspace/codeLens/refresh').catch(() => {});
   };

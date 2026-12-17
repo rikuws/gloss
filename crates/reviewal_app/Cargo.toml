@@ -3,6 +3,7 @@ name = "reviewal_app"
 version = "0.1.0"
 edition = "2021"
 publish = false
+license = "MIT"
 description = "Reviewal: a local-first, review-only workspace for agent-written code, built on GPUI."
 
 [[bin]]

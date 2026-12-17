@@ -8,7 +8,7 @@ and humans can:
 - build **numbered walkthroughs** of a change
 - record **agent blame**: which agent session, model and prompt produced which lines
 
-You read all of it in a fast local diff viewer, or **inline in your editor** through LSP (Zed, VS Code,
+You read all of it in a fast local diff viewer, or **inline in your editor** through LSP (VS Code,
 JetBrains, Neovim).
 
 Everything is stored as plain JSON lines inside your repo's `.git` directory. There is no server, no
@@ -60,7 +60,6 @@ the viewer are attributed to you, even if an agent launched the viewer.
 
 ```sh
 claude mcp add reviewal -- reviewal mcp               # Claude Code
-# Zed: "context_servers": { "reviewal": { "command": "reviewal", "args": ["mcp"] } }
 # Others: run `reviewal mcp` as a stdio server.
 ```
 
@@ -83,8 +82,7 @@ the launcher to record the session and model too.
 - underlines and status-bar messages through diagnostics
 - **View thread** and **Resolve** as code actions and code lens
 
-**View thread** opens the local viewer at that note. Zed needs inlay hints enabled; see the setting in
-the integration doc.
+**View thread** opens the local viewer at that note. Some editors need inlay hints turned on first.
 
 Notes are re-anchored against the **unsaved buffer**. Setup for VS Code, JetBrains, Neovim and other LSP editors is in [docs/editor-integration.md](docs/editor-integration.md).
 
@@ -185,7 +183,6 @@ npm run dev -- annotate list   # run from source (Node strips types; no build st
 | `src/cli.ts`, `src/mcp.ts`, `src/lsp.ts`, `src/viewer/` | front-ends |
 | `src/github.ts` | the only remote access |
 | `src/blame.ts`, `src/notes.ts` | git notes |
-| `docs/adr/0001-architecture.md` | architecture decisions |
 
 Runtime dependencies:
 - `@modelcontextprotocol/sdk`
@@ -197,4 +194,4 @@ use. A hand-written stdio MCP layer would remove them.
 
 ## License
 
-Apache-2.0. No Zed editor or collab code is used. See the ADR for the license analysis.
+MIT. See `LICENSE`.
