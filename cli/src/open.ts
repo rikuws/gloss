@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { repoPath } from './git.ts';
+import { WORKTREE } from './schema.ts';
 import { UsageError, type Workspace } from './workspace.ts';
 
 export function findIde(): string | null {
@@ -40,7 +41,8 @@ export function defaultTarget(ws: Workspace): string | null {
   const w = [...st.walkthroughs.values()].reverse().find((x) => x.steps.length);
   const anchor = w?.steps[0]?.anchor ?? [...st.annotations.values()].find((a) => a.status === 'open')?.anchor;
   if (!anchor) return null;
-  const [loc] = ws.locate([{ anchor }]);
+  // The app shows the working tree: the line there, not in the commit the note was made on.
+  const [loc] = ws.locate([{ anchor }], WORKTREE);
   return `${anchor.path}:${loc?.at?.startLine ?? anchor.startLine}`;
 }
 

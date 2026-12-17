@@ -31,3 +31,19 @@ test('reviewal open: repo folder + first walkthrough step; explicit path:line; m
     assert.match(res.err, /Reviewal not found/);
   });
 });
+
+test('reviewal open lands on the line where a committed step is now', async () => {
+  const r = tmpRepo();
+  r.write('m.ts', SAMPLE);
+  const c1 = r.commit('init');
+  r.write('m.ts', SAMPLE + 'export const z = 1;\n');
+  const c2 = r.commit('z');
+  const w = await runJson(r.dir, '--agent', 'a', 'walkthrough', 'create', c1, c2, '--title', 't');
+  await runJson(r.dir, '--agent', 'a', 'walkthrough', 'step', w.id, 'm.ts:10', '-m', 'z');
+  // Work goes on after the commit the walkthrough is about.
+  r.write('m.ts', '// header\n// more\n' + SAMPLE + 'export const z = 1;\n');
+  await withEnv({ REVIEWAL_IDE: process.execPath }, async () => {
+    const d = await runJson(r.dir, 'open', '--dry-run');
+    assert.deepEqual(d.args, [r.dir, `${r.dir}/m.ts:12`]);
+  });
+});
