@@ -16,7 +16,8 @@ gaps from the list below and re-measures.
 
 ## Score
 
-Round 3 (2026-12-17): **26 of 45 items match, 11 are partial, 8 are missing.**
+Scope set (2026-12-17): three essentials added, so **26 of 48 items match, 11 are partial, 11 are missing.**
+Round 3 (2026-12-17): 26 of 45 match, 11 partial, 8 missing.
 Round 2 (2026-12-17): 24 match, 11 partial, 10 missing.
 Round 1 (2026-12-17): 24 match, 8 partial, 13 missing.
 
@@ -93,21 +94,25 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 43 | Find in file, find in project | ◐ | Find in file (⌘F, Enter and Shift-Enter, match count), case-insensitive only. Missing: regex and case toggles, find in project. |
 | 44 | Soft wrap and horizontal scrolling for long lines | ✗ | Long lines are clipped. |
 
+### Essentials
+
+| # | Reviewal | Status | Notes |
+| --- | --- | --- | --- |
+| 46 | Command palette | ✗ | |
+| 47 | File finder (⌘P) | ✗ | |
+| 48 | Settings file (theme, fonts, preferred agent) | ✗ | Only `REVIEWAL_THEME` and `REVIEWAL_AGENT` today. |
+
 ### Shipping
 
 | # | Reviewal | Status | Notes |
 | --- | --- | --- | --- |
 | 45 | App icon (the reticle), signed bundle, DMG release from the Mac | ✗ | Scripts are ours and can move over; they need the Mac. |
 
-## Not on the list yet
-
-Reviewal inherits everything else Zed has: the command palette, the file finder, settings and
-keymap files, extensions, the terminal, the git panel, multiple windows and session restore. None
-of it is review-specific, and `PRODUCT.md` already turns much of it off. Which of these belong in
-the rebuild is a product decision; until it is made they are not counted.
-
 ## Decisions
 
+- **Scope** (Riku, 2026-12-17): the review surfaces plus the essentials Reviewal inherits from its
+  editor base: command palette, file finder, find, and a settings file (items 43 and 46 to 48).
+  The terminal, the git panel and extensions are left out.
 - **The old Remiss app** (GitHub pull request queues, review briefs, structural diffs) is not part
   of Reviewal. The plan is to delete it once the rebuild is usable day to day, and to move the
   pieces worth keeping (the LSP client, the text selection element) into the new app first.
