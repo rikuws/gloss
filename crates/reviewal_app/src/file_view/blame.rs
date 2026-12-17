@@ -13,6 +13,7 @@ const OPEN_AFTER: Duration = Duration::from_millis(350);
 const CLOSE_AFTER: Duration = Duration::from_millis(250);
 const POPOVER_WIDTH: f32 = 440.;
 
+/// Which rows the blame pop-over lists.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Tab {
     All,
@@ -27,6 +28,7 @@ pub(super) enum Part {
     Popover = 1,
 }
 
+/// The blame hint under the pointer and whether its pop-over is open.
 pub(super) struct BlameHover {
     line: u32,
     over: [bool; 2],

@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+/// What a launch asks to see.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Request {
     /// The folder (or a file inside the repository) to review.
@@ -135,6 +136,8 @@ impl Request {
 /// What starting up found: this is the instance, another one took the request, or there is no
 /// way to tell here (each launch then gets its own window).
 // Without a socket (not Unix) every launch is `Alone`.
+/// What this launch turned out to be: the instance others forward to, one that forwarded its
+/// request and should exit, or one with no socket to share.
 #[cfg_attr(not(unix), allow(dead_code))]
 pub enum Instance {
     Primary(Primary),

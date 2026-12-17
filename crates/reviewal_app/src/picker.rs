@@ -10,6 +10,7 @@ use gpui::{
     Window,
 };
 
+/// One row of a picker.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PickerItem {
     pub label: SharedString,
@@ -19,6 +20,7 @@ pub struct PickerItem {
     pub key: SharedString,
 }
 
+/// How a picker closed.
 pub enum PickerEvent {
     /// The index into the items the picker was created with (or, with a source, into the
     /// items it last answered with).
@@ -82,6 +84,7 @@ pub fn filter(items: &[PickerItem], query: &str) -> Vec<usize> {
     scored.into_iter().map(|(_, ix)| ix).collect()
 }
 
+/// A modal list filtered by what is typed.
 pub struct Picker {
     input: Entity<TextInput>,
     items: Vec<PickerItem>,

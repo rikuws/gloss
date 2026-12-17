@@ -5,6 +5,7 @@
 
 use std::ops::Range;
 
+/// A place in the file: 1-based line, and byte offset into the line as displayed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Pos {
     pub line: u32,

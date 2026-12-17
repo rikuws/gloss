@@ -20,6 +20,7 @@ pub const MIN_PANEL_WIDTH: f32 = 200.;
 pub const MAX_PANEL_WIDTH: f32 = 640.;
 const DEFAULT_PANEL_WIDTH: f32 = 300.;
 
+/// Which theme to use: the system's appearance, or always Day or Night.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ThemeMode {
     #[default]
@@ -28,6 +29,7 @@ pub enum ThemeMode {
     Night,
 }
 
+/// The settings in effect: the file's values where it sets them, defaults elsewhere.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub theme: ThemeMode,

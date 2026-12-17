@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 
+/// The text and the selection in it, on byte offsets.
 #[derive(Default)]
 pub struct Model {
     text: String,

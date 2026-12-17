@@ -11,18 +11,21 @@ pub struct Position {
     pub character: u32,
 }
 
+/// A span of a document, start to end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Range {
     pub start: Position,
     pub end: Position,
 }
 
+/// A span of a file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Location {
     pub path: PathBuf,
     pub range: Range,
 }
 
+/// A diagnostic's severity, most severe first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
     Error,
@@ -31,6 +34,7 @@ pub enum Level {
     Hint,
 }
 
+/// A problem a language server reports on a span, and the tool it came from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Diagnostic {
     pub range: Range,

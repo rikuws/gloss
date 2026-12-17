@@ -26,6 +26,7 @@ type StoreVersion = (Option<SystemTime>, u64);
 const POLL: Duration = Duration::from_millis(700);
 const RUN_POLL: Duration = Duration::from_millis(120);
 
+/// A walkthrough step, by its walkthrough and its position in it (0-based).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StepRef {
     pub walkthrough_id: String,
@@ -69,6 +70,8 @@ impl Drop for AskRun {
     }
 }
 
+/// The open repository's review: the reduced event log, git's view of the working tree, and
+/// the answers that are running.
 pub struct RepoReview {
     pub root: PathBuf,
     pub store: EventStore,
