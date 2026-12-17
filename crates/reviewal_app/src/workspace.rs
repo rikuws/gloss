@@ -1,0 +1,743 @@
+//! The window: a review tool, not an editor with extras.
+//!  - title bar: the review bar (Δ, what is being reviewed, head → base, step progress)
+//!  - left: the review panel (walkthrough and files)
+//!  - centre: tabs of read-only files with the review layer on them
+//!  - status bar: open notes and severities, the agent that is answering, and the keys that move
+//!    a review along
+
+use crate::file_view::{FileView, FileViewEvent};
+use crate::panel::{PanelEvent, ReviewPanel};
+use crate::review::{RepoReview, StepRef};
+use crate::theme::{readable, theme, Theme, TEXT_MIN, UI_FONT};
+use crate::ui::{
+    button, h_flex, icon, icon_button, label, readout, small, tooltip, v_flex, ButtonStyle, Icon,
+};
+use gpui::prelude::*;
+use gpui::{
+    actions, div, px, relative, App, Context, Entity, FocusHandle, Focusable, FontWeight,
+    PathPromptOptions, Subscription, Window, WindowControlArea,
+};
+use reviewal_core::{resolve_anchor, schema::Severity, PreparedText};
+use std::path::Path;
+use std::time::Duration;
+
+actions!(
+    reviewal,
+    [
+        /// Show or hide the review panel.
+        ToggleReviewPanel,
+        /// Go to the next walkthrough step.
+        NextStep,
+        /// Go to the previous walkthrough step.
+        PreviousStep,
+        /// Resolve the note that covers the cursor line.
+        ResolveNoteAtCursor,
+        /// Ask your agent (Copilot CLI, Claude Code or Codex) about the selected lines.
+        AskAgent,
+        /// Open a folder to review.
+        Open,
+        CloseTab,
+        NextTab,
+        PreviousTab,
+    ]
+);
+
+const PANEL_WIDTH: f32 = 300.;
+const TITLE_BAR_HEIGHT: f32 = 34.;
+const TAB_BAR_HEIGHT: f32 = 32.;
+const STATUS_BAR_HEIGHT: f32 = 28.;
+
+struct Tab {
+    path: String,
+    view: Entity<FileView>,
+    /// Opened by a single click in the tree: the next such open reuses this tab.
+    preview: bool,
+    _subscription: Subscription,
+}
+
+pub struct Workspace {
+    review: Option<Entity<RepoReview>>,
+    panel: Option<Entity<ReviewPanel>>,
+    tabs: Vec<Tab>,
+    active: Option<usize>,
+    panel_open: bool,
+    focus: FocusHandle,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Focusable for Workspace {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Workspace {
+    pub fn new(path: Option<&Path>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let appearance = cx.observe_window_appearance(window, |_, window, cx| {
+            cx.set_global(Theme::for_appearance(window.appearance()));
+            cx.refresh_windows();
+        });
+        let mut this = Self {
+            review: None,
+            panel: None,
+            tabs: Vec::new(),
+            active: None,
+            panel_open: true,
+            focus: cx.focus_handle(),
+            _subscriptions: vec![appearance],
+        };
+        if let Some(path) = path {
+            this.open_repo(path, window, cx);
+        }
+        window.focus(&this.focus);
+        this
+    }
+
+    fn open_repo(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(review) = RepoReview::open(path, cx) else {
+            return;
+        };
+        let panel = cx.new(|cx| ReviewPanel::new(review.clone(), cx));
+        self._subscriptions.truncate(1);
+        self._subscriptions
+            .push(cx.observe(&review, |_, _, cx| cx.notify()));
+        self._subscriptions.push(cx.subscribe_in(
+            &panel,
+            window,
+            |this, _, event: &PanelEvent, window, cx| match event {
+                PanelEvent::OpenStep(step) => this.navigate_to_step(step.clone(), window, cx),
+                PanelEvent::OpenFile(path) => {
+                    this.open_file(path, None, true, window, cx);
+                }
+            },
+        ));
+        let name = review
+            .read(cx)
+            .root
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        window.set_window_title(&name);
+        self.tabs.clear();
+        self.active = None;
+        self.review = Some(review.clone());
+        self.panel = Some(panel);
+
+        // Test hooks for screenshots and UI review (see DESIGN.md).
+        if let Some(step) = review.read(cx).current_step.clone() {
+            self.navigate_to_step(step, window, cx);
+        }
+        if let Some((target, question)) = std::env::var("REVIEWAL_DEMO_ASK").ok().and_then(|v| {
+            v.split_once('|')
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+        }) {
+            let parsed = target.rsplit_once(':').and_then(|(p, r)| {
+                let (a, b) = r.split_once('-').unwrap_or((r, r));
+                Some((
+                    p.to_string(),
+                    a.parse::<u32>().ok()?,
+                    b.parse::<u32>().ok()?,
+                ))
+            });
+            if let Some((path, start, end)) = parsed {
+                let view = self.open_file(&path, Some(start), false, window, cx);
+                let submit = std::env::var("REVIEWAL_DEMO_ASK_SUBMIT").is_ok();
+                cx.spawn_in(window, async move |_, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(1200))
+                        .await;
+                    view.update_in(cx, |view, window, cx| {
+                        view.demo_ask(start, end, question, submit, window, cx)
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+        }
+        cx.notify();
+    }
+
+    fn prompt_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Review".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = paths.await {
+                if let Some(path) = paths.into_iter().next() {
+                    this.update_in(cx, |this, window, cx| this.open_repo(&path, window, cx))
+                        .ok();
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Open `path` (repo-relative) in a tab and, when given, put `line` in view.
+    fn open_file(
+        &mut self,
+        path: &str,
+        line: Option<u32>,
+        preview: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<FileView> {
+        let ix = match self.tabs.iter().position(|t| t.path == path) {
+            Some(ix) => {
+                if !preview {
+                    self.tabs[ix].preview = false;
+                }
+                ix
+            }
+            None => {
+                let review = self
+                    .review
+                    .clone()
+                    .expect("a file is only opened inside a repository");
+                let view = cx.new(|cx| FileView::new(review, path.to_string(), cx));
+                let subscription = cx.subscribe_in(
+                    &view,
+                    window,
+                    |this, _, event: &FileViewEvent, window, cx| match event {
+                        FileViewEvent::GoToStep(step) => {
+                            this.navigate_to_step(step.clone(), window, cx)
+                        }
+                    },
+                );
+                let tab = Tab {
+                    path: path.to_string(),
+                    view,
+                    preview,
+                    _subscription: subscription,
+                };
+                match self.tabs.iter().position(|t| t.preview).filter(|_| preview) {
+                    Some(ix) => {
+                        self.tabs[ix] = tab;
+                        ix
+                    }
+                    None => {
+                        self.tabs.push(tab);
+                        self.tabs.len() - 1
+                    }
+                }
+            }
+        };
+        self.active = Some(ix);
+        let view = self.tabs[ix].view.clone();
+        if let Some(line) = line {
+            view.update(cx, |view, _| view.reveal_line(line));
+        }
+        window.focus(&view.focus_handle(cx));
+        cx.notify();
+        view
+    }
+
+    fn close_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if ix >= self.tabs.len() {
+            return;
+        }
+        self.tabs.remove(ix);
+        self.active = match self.active {
+            _ if self.tabs.is_empty() => None,
+            Some(active) if active > ix || active >= self.tabs.len() => {
+                Some(active.saturating_sub(1))
+            }
+            other => other,
+        };
+        match self.active {
+            Some(active) => window.focus(&self.tabs[active].view.focus_handle(cx)),
+            None => window.focus(&self.focus),
+        }
+        cx.notify();
+    }
+
+    fn cycle_tab(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(active), n) = (self.active, self.tabs.len() as isize) else {
+            return;
+        };
+        let next = (active as isize + delta).rem_euclid(n) as usize;
+        self.active = Some(next);
+        window.focus(&self.tabs[next].view.focus_handle(cx));
+        cx.notify();
+    }
+
+    fn active_view(&self) -> Option<Entity<FileView>> {
+        self.active
+            .and_then(|ix| self.tabs.get(ix))
+            .map(|t| t.view.clone())
+    }
+
+    /// Make `step` current, open its file and put its lines in view.
+    pub fn navigate_to_step(&mut self, step: StepRef, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(review) = self.review.clone() else {
+            return;
+        };
+        let (anchor, root) = {
+            let r = review.read(cx);
+            let found = r
+                .state
+                .walkthroughs
+                .iter()
+                .find(|w| w.id == step.walkthrough_id)
+                .and_then(|w| w.steps.get(step.index));
+            let Some(found) = found else { return };
+            (found.anchor.clone(), r.root.clone())
+        };
+        review.update(cx, |r, cx| r.set_current_step(Some(step), cx));
+        // Where the step's lines are in the file as it is now.
+        let line = std::fs::read_to_string(root.join(&anchor.path))
+            .ok()
+            .and_then(|text| resolve_anchor(&anchor, &PreparedText::new(&text)))
+            .map(|at| at.start_line)
+            .unwrap_or(anchor.start_line);
+        self.open_file(&anchor.path, Some(line), false, window, cx);
+    }
+
+    fn step_by(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(review) = self.review.clone() else {
+            return;
+        };
+        let target = {
+            let r = review.read(cx);
+            let Some(w) = r.walkthrough() else { return };
+            let current = r.current_index().map(|c| c as isize).unwrap_or(-1);
+            StepRef {
+                walkthrough_id: w.id.clone(),
+                index: (current + delta).clamp(0, w.steps.len() as isize - 1) as usize,
+            }
+        };
+        self.navigate_to_step(target, window, cx);
+    }
+
+    fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.panel_open = !self.panel_open;
+        match (&self.panel, self.panel_open) {
+            (Some(panel), true) => window.focus(&panel.focus_handle(cx)),
+            _ => match self.active_view() {
+                Some(view) => window.focus(&view.focus_handle(cx)),
+                None => window.focus(&self.focus),
+            },
+        }
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------------ chrome
+
+    /// Left: Δ, the review's title (click: the review panel), head → base. Right: progress and steps.
+    fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx).clone();
+        let mut bar = h_flex()
+            .id("title-bar")
+            .h(px(TITLE_BAR_HEIGHT))
+            .w_full()
+            .flex_none()
+            .bg(t.chrome)
+            .border_b_1()
+            .border_color(t.border_variant)
+            .window_control_area(WindowControlArea::Drag)
+            // Room for the traffic lights.
+            .pl(px(if cfg!(target_os = "macos") { 80. } else { 10. }))
+            .pr(px(8.))
+            .gap(px(8.));
+        let mark = div()
+            .font_weight(FontWeight::BOLD)
+            .text_color(readable(t.signal, t.chrome, TEXT_MIN))
+            .child("Δ");
+        let Some(review) = self.review.as_ref().map(|r| r.read(cx)) else {
+            return bar
+                .child(mark)
+                .child(label("Reviewal").font_weight(FontWeight::SEMIBOLD));
+        };
+        let repo = review
+            .root
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let title = review
+            .walkthrough()
+            .map(|w| w.title.clone())
+            .unwrap_or(repo);
+        let head = review.head_label.clone().unwrap_or_else(|| "HEAD".into());
+        let base = match &review.base {
+            Some(b) if b.label.starts_with("walkthrough base") => {
+                b.sha[..b.sha.len().min(7)].to_string()
+            }
+            Some(b) => b.label.clone(),
+            None => "last commit".into(),
+        };
+        bar = bar
+            .child(mark)
+            .child(
+                div()
+                    .id("review-title")
+                    .max_w(px(420.))
+                    .cursor_pointer()
+                    .child(
+                        label(title)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .text_ellipsis(),
+                    )
+                    .tooltip(|_, cx| tooltip("Review panel", cx))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx))),
+            )
+            .child(readout(format!("{head} → {base}"), cx))
+            .child(div().flex_1());
+
+        if let Some(w) = review.walkthrough() {
+            let total = w.steps.len();
+            let current = review.current_index();
+            let progress = current
+                .map(|c| (c + 1) as f32 / total.max(1) as f32)
+                .unwrap_or(0.);
+            let last = current.is_some_and(|c| c + 1 >= total);
+            bar = bar
+                .child(
+                    div()
+                        .w(px(72.))
+                        .h(px(2.))
+                        .flex_none()
+                        .bg(t.border)
+                        .child(div().h(px(2.)).bg(t.signal).w(relative(progress))),
+                )
+                .child(readout(
+                    match current {
+                        Some(c) => format!("{} / {total}", c + 1),
+                        None => format!("– / {total}"),
+                    },
+                    cx,
+                ))
+                .child(
+                    icon_button("bar-prev", Icon::ArrowLeft, "Previous step (⌥[)", cx)
+                        .on_click(cx.listener(|this, _, window, cx| this.step_by(-1, window, cx))),
+                );
+            bar = if last {
+                bar.child(readout("Last step", cx))
+            } else {
+                // The one filled control on screen is the action that moves the review forward.
+                // While a question is being written, its Ask is the primary and Next steps back.
+                let style = if review.composing {
+                    ButtonStyle::Outlined
+                } else {
+                    ButtonStyle::Filled(t.signal)
+                };
+                bar.child(
+                    button(
+                        "bar-next",
+                        if current.is_none() {
+                            "Start review"
+                        } else {
+                            "Next step"
+                        },
+                    )
+                    .style(style)
+                    .key("⌥]")
+                    .tooltip("Next step (⌥])")
+                    .build(cx)
+                    .on_click(cx.listener(|this, _, window, cx| this.step_by(1, window, cx))),
+                )
+            };
+        }
+        bar
+    }
+
+    fn render_tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx).clone();
+        let mut bar = h_flex()
+            .h(px(TAB_BAR_HEIGHT))
+            .w_full()
+            .flex_none()
+            .bg(t.chrome);
+        for (ix, tab) in self.tabs.iter().enumerate() {
+            let active = self.active == Some(ix);
+            let name = tab.path.rsplit('/').next().unwrap_or(&tab.path).to_string();
+            let path = tab.path.clone();
+            let hover = t.hover;
+            bar = bar.child(
+                h_flex()
+                    .id(("tab", ix))
+                    .group("tab")
+                    .h_full()
+                    .flex_none()
+                    .gap(px(6.))
+                    .pl(px(12.))
+                    .pr(px(6.))
+                    .cursor_pointer()
+                    .border_r_1()
+                    .border_color(t.border_variant)
+                    .when(active, |d| d.bg(t.tab_active))
+                    .when(!active, |d| d.border_b_1())
+                    .child(icon(Icon::File, 14., t.muted))
+                    .child(
+                        label(name)
+                            .text_color(if active { t.text } else { t.muted })
+                            .when(tab.preview, |d| d.italic()),
+                    )
+                    .child(
+                        div()
+                            .id(("tab-close", ix))
+                            .size(px(18.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .invisible()
+                            .group_hover("tab", |d| d.visible())
+                            .hover(move |d| d.bg(hover))
+                            .child(icon(Icon::X, 12., t.muted))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.close_tab(ix, window, cx);
+                            })),
+                    )
+                    .tooltip(move |_, cx| tooltip(path.clone(), cx))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.active = Some(ix);
+                        if let Some(tab) = this.tabs.get(ix) {
+                            window.focus(&tab.view.focus_handle(cx));
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        bar.child(
+            div()
+                .flex_1()
+                .h_full()
+                .border_b_1()
+                .border_color(t.border_variant),
+        )
+    }
+
+    /// The path of the open file, as a quiet line under the tabs.
+    fn render_breadcrumbs(&self, path: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx).clone();
+        let mut row = h_flex()
+            .h(px(28.))
+            .w_full()
+            .flex_none()
+            .px(px(12.))
+            .gap(px(4.))
+            .bg(t.editor);
+        let parts: Vec<&str> = path.split('/').collect();
+        for (i, part) in parts.iter().enumerate() {
+            if i > 0 {
+                row = row.child(icon(Icon::ChevronRight, 12., t.placeholder));
+            }
+            row = row.child(small(part.to_string()).text_color(if i + 1 == parts.len() {
+                t.text
+            } else {
+                t.muted
+            }));
+        }
+        row
+    }
+
+    fn render_empty(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx).clone();
+        let mark = div()
+            .text_size(px(28.))
+            .font_weight(FontWeight::BOLD)
+            .text_color(readable(t.signal, t.editor, TEXT_MIN))
+            .child("Δ");
+        let body = v_flex().items_center().gap(px(8.)).child(mark);
+        let body = match self.review.as_ref().map(|r| r.read(cx)) {
+            None => body
+                .child(label("No repository").font_weight(FontWeight::MEDIUM))
+                .child(
+                    small("Open a folder that is a git repository to review what agents changed.")
+                        .text_color(t.muted),
+                )
+                .child(
+                    button("open-folder", "Open…")
+                        .style(ButtonStyle::Outlined)
+                        .key(if cfg!(target_os = "macos") {
+                            "⌘O"
+                        } else {
+                            "Ctrl-O"
+                        })
+                        .build(cx)
+                        .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx))),
+                ),
+            Some(review) if review.walkthrough().is_some() => body
+                .child(label("Ready to review").font_weight(FontWeight::MEDIUM))
+                .child(
+                    small("Start with the first step, or pick a file on the left.")
+                        .text_color(t.muted),
+                )
+                .child(readout("⌥] next step · ⌥[ previous step", cx)),
+            Some(_) => body
+                .child(label("Nothing explained yet").font_weight(FontWeight::MEDIUM))
+                .child(small("Pick a changed file on the left to read it.").text_color(t.muted)),
+        };
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(t.editor)
+            .child(body)
+    }
+
+    /// "◆ 3 open notes · 1 blocker · 2 warnings" and, while an agent answers, "Claude answering · 12s".
+    fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx).clone();
+        let mut bar = h_flex()
+            .h(px(STATUS_BAR_HEIGHT))
+            .w_full()
+            .flex_none()
+            .px(px(6.))
+            .gap(px(12.))
+            .bg(t.chrome)
+            .border_t_1()
+            .border_color(t.border_variant);
+        bar = bar.child(
+            icon_button("toggle-panel", Icon::MessageSquare, "Review panel", cx)
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx))),
+        );
+        if let Some(review) = self.review.as_ref().map(|r| r.read(cx)) {
+            let open: Vec<_> = review.open_annotations().collect();
+            let blockers = open
+                .iter()
+                .filter(|a| a.severity == Severity::Blocker)
+                .count();
+            let warnings = open
+                .iter()
+                .filter(|a| a.severity == Severity::Warning)
+                .count();
+            let toned = |text: String, tone| {
+                div()
+                    .font_family(crate::theme::MONO_FONT)
+                    .text_size(px(12.))
+                    .text_color(readable(tone, t.chrome, TEXT_MIN))
+                    .child(text)
+            };
+            let plural = |n: usize| if n == 1 { "" } else { "s" };
+            let running = review
+                .asks
+                .values()
+                .find(|a| a.running())
+                .map(|a| (a.agent.kind.label(), a.started.elapsed().as_secs()));
+            bar = bar
+                .child(readout(
+                    match open.len() {
+                        0 => "◆ no open notes".to_string(),
+                        1 => "◆ 1 open note".to_string(),
+                        n => format!("◆ {n} open notes"),
+                    },
+                    cx,
+                ))
+                .when(blockers > 0, |d| {
+                    d.child(toned(
+                        format!("{blockers} blocker{}", plural(blockers)),
+                        t.error,
+                    ))
+                })
+                .when(warnings > 0, |d| {
+                    d.child(toned(
+                        format!("{warnings} warning{}", plural(warnings)),
+                        t.warning,
+                    ))
+                })
+                .when_some(running, |d, (name, secs)| {
+                    d.child(toned(format!("{name} answering · {secs}s"), t.signal))
+                });
+        }
+        // The keys that move a review along, always in view.
+        bar.child(div().flex_1()).child(
+            div()
+                .pr(px(6.))
+                .child(readout("⌥A ask · ⌥R resolve · ⌥[ ⌥] steps", cx)),
+        )
+    }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx).clone();
+        let active = self
+            .active
+            .and_then(|ix| self.tabs.get(ix))
+            .map(|tab| (tab.path.clone(), tab.view.clone()));
+        let centre = match active {
+            Some((path, view)) => v_flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(self.render_tab_bar(cx))
+                .child(self.render_breadcrumbs(&path, cx))
+                .child(div().flex_1().min_h_0().child(view)),
+            None => v_flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(self.render_empty(cx)),
+        };
+        v_flex()
+            .size_full()
+            .bg(t.chrome)
+            .text_color(t.text)
+            .font_family(UI_FONT)
+            .text_size(px(14.))
+            .track_focus(&self.focus)
+            .key_context("Workspace")
+            .on_action(cx.listener(|this, _: &NextStep, window, cx| this.step_by(1, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &PreviousStep, window, cx| this.step_by(-1, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ToggleReviewPanel, window, cx| {
+                    this.toggle_panel(window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &Open, window, cx| this.prompt_open(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &CloseTab, window, cx| match this.active {
+                    Some(ix) => this.close_tab(ix, window, cx),
+                    None => window.remove_window(),
+                }),
+            )
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.cycle_tab(1, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &PreviousTab, window, cx| this.cycle_tab(-1, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &AskAgent, window, cx| {
+                if let Some(view) = this.active_view() {
+                    view.update(cx, |view, cx| view.ask_about_selection(window, cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ResolveNoteAtCursor, _, cx| {
+                if let Some(view) = this.active_view() {
+                    view.update(cx, |view, cx| view.resolve_at_cursor(cx));
+                }
+            }))
+            .child(self.render_title_bar(cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .when_some(
+                        self.panel.clone().filter(|_| self.panel_open),
+                        |d, panel| {
+                            d.child(
+                                div()
+                                    .w(px(PANEL_WIDTH))
+                                    .h_full()
+                                    .flex_none()
+                                    .border_r_1()
+                                    .border_color(t.border_variant)
+                                    .child(panel),
+                            )
+                        },
+                    )
+                    .child(centre),
+            )
+            .child(self.render_status_bar(cx))
+    }
+}

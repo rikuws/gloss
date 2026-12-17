@@ -56,3 +56,6 @@ objc2-user-notifications = { version = "0.3.2", default-features = false, featur
 
 [target.'cfg(target_os = "windows")'.dependencies]
 velopack = "0.0.1298"
+
+[workspace]
+members = [".", "crates/reviewal_core", "crates/reviewal_app"]

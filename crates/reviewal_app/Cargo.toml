@@ -1,0 +1,19 @@
+[package]
+name = "reviewal_app"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Reviewal: a local-first, review-only workspace for agent-written code, built on GPUI."
+
+[[bin]]
+name = "reviewal"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+giallo = { version = "0.3.1", features = ["dump"] }
+gpui = "0.2"
+log = "0.4"
+lucide-icons = "1.14"
+pulldown-cmark = "0.13"
+reviewal_core = { path = "../reviewal_core" }

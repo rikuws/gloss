@@ -1,0 +1,127 @@
+# Parity with Reviewal
+
+Remiss is being rebuilt into Reviewal without the Zed fork: the same product and the same look,
+on GPUI alone, with every line of app code our own. This file is the scoreboard. Each round closes
+gaps from the list below and re-measures.
+
+- **Reference:** `rikuws/reviewal` at `d0e6b72` (Zed v1.32.0 fork plus `reviewal_core`,
+  `reviewal_net`, `reviewal_ui`, the TypeScript CLI and the "Instrument" design in `DESIGN.md`).
+- **Rebuild:** `crates/reviewal_core` and `crates/reviewal_app` in this repository. The old Remiss
+  app at the repository root is untouched and still builds; it goes away once the rebuild covers
+  what Reviewal does (see "Decisions").
+- **Rule:** nothing is copied from Zed. `reviewal_core` is our own crate and moved over as is.
+  `reviewal_ui` was written against Zed's editor, workspace and component crates, so its behaviour
+  is re-implemented here on plain GPUI elements; the copy, the layout numbers and the theme values
+  are ours and are kept identical.
+
+## Score
+
+Round 1 (2026-12-17): **24 of 45 items match, 8 are partial, 13 are missing.**
+
+Counted from the table below. "Match" means the behaviour and the look agree with Reviewal's code
+and `DESIGN.md` on the demo repository (`scripts/reviewal-demo-repo.sh`), checked by eye on
+screenshots of the Linux build. Nothing has been compared side by side with a running Reviewal on
+macOS yet: that needs the Mac, and is the first thing to do there.
+
+## Gap list
+
+Status: ✓ match · ◐ partial · ✗ missing.
+
+### Data and core
+
+| # | Reviewal | Status | Notes |
+| --- | --- | --- | --- |
+| 1 | Event store, reducer, content anchors, redaction (schema v1) | ✓ | Same crate; the TypeScript test vectors pass. |
+| 2 | Agent blame from `refs/notes/reviewal/blame` | ✓ | Same crate. |
+| 3 | LocalDelta → Reviewal store migration | ✓ | In the core crate. |
+| 4 | Live reload: event log and git state polled every 700 ms off the main thread | ✓ | Open files also reload when they change on disk. |
+| 5 | Review base: walkthrough start, else merge base with the default branch, else HEAD | ✓ | |
+| 6 | No telemetry, no updater | ◐ | The new app has no network code at all. The old Remiss app still links Sentry until it is removed. |
+| 7 | `reviewal` CLI, MCP server, LSP, web viewer, Copilot skills | ✗ | Our own TypeScript; move `cli/` over unchanged. |
+| 8 | `reviewal open <path>:<line>` opens the app at a line | ✗ | The app takes a folder argument only. |
+
+### Window chrome
+
+| # | Reviewal | Status | Notes |
+| --- | --- | --- | --- |
+| 9 | Review bar: Δ, title, `head → base`, 72×2 progress rule, `2 / 3`, ←, filled "Next step ⌥]" / "Start review" / "Last step" | ✓ | |
+| 10 | Next drops to outlined while a question is being written | ✓ | |
+| 11 | Status bar: open notes, blockers, warnings, "Claude answering · 12s", key readout | ✓ | |
+| 12 | Diagnostics in the status bar | ✗ | Needs language servers (item 36). |
+| 13 | Tabs | ◐ | Preview tabs (italic), close on hover, ⌘W. No reorder, no split panes, no pinned tabs. |
+| 14 | Breadcrumbs | ◐ | Path only; no symbol trail. |
+| 15 | Menus: File, Edit, View, Go, Review, Window, Help | ◐ | File, Edit, View, Go, Review exist. Not seen on macOS yet. |
+| 16 | Reviewal Night / Day following the system | ✓ | Same values as `reviewal.json`; `REVIEWAL_THEME` overrides. |
+| 17 | Geist and Geist Mono bundled | ✓ | |
+| 18 | Scrollbars | ✗ | GPUI has none built in. |
+| 19 | Resizable panel, dock left or right | ✗ | Fixed at 300 px on the left; ⌘B hides it. |
+| 20 | Restricted-mode notice with "Trust Folder…" | ✗ | Only meaningful with language servers. |
+
+### Review panel
+
+| # | Reviewal | Status | Notes |
+| --- | --- | --- | --- |
+| 21 | Overline "Walkthrough · N steps", byline with avatar, model and time readouts | ✓ | |
+| 22 | Step rows: 20 px badge (done check, current author fill, ahead hairline), title, location | ✓ | |
+| 23 | Files: Changed N \| All switch, "Compared with…" line | ✓ | |
+| 24 | Tree rows: note count, +added, −removed, status letter, dirty-folder dot | ✓ | |
+| 25 | File-type icons | ◐ | One generic file and folder glyph; Reviewal uses Zed's icon theme, which we cannot take. |
+| 26 | Keyboard: ↑ ↓ Home End, Enter / Space, ← →, F; focus ring on the selected row | ✓ | |
+
+### Code view
+
+| # | Reviewal | Status | Notes |
+| --- | --- | --- | --- |
+| 27 | Whole file, read-only, with the diff against the base inline | ✓ | Removed lines sit above what replaced them. |
+| 28 | Word-level diff inside changed lines | ✗ | |
+| 29 | Syntax colours in the Reviewal palette | ◐ | Same palette, but TextMate grammars instead of tree-sitter, so some tokens differ. |
+| 30 | Note and step cards: avatar, author, model, chips, time, Markdown body, replies | ✓ | |
+| 31 | Severity bar and chip; current step outlined in the author colour | ✓ | |
+| 32 | Long answers: lead plus "Show full answer · N lines" | ✓ | |
+| 33 | Resolved strip with Reopen | ✓ | |
+| 34 | Step marker row above the current step | ✓ | |
+| 35 | Author ribbon from agent blame, falling back to note ranges | ✓ | |
+| 36 | Language servers: go to definition, references, hover, diagnostics | ✗ | The old Remiss app has an LSP client of our own to build on. |
+| 37 | Inline blame on the cursor line, pop-over with All / Threads / Commits | ◐ | Says who wrote the line; no pop-over. |
+| 38 | Ask: composer in a card or under the selection, Switch agent, streamed answer, Stop, Try again, Dismiss | ✓ | Agents run exactly as in Reviewal (read-only, non-interactive). |
+| 39 | Composer input | ◐ | Types, pastes, moves by line. No IME, no soft wrap, no text selection. |
+| 40 | ⌥A, ⌥R, ⌥[ and ⌥] | ✓ | |
+| 41 | Character-level cursor and selection, copy | ✗ | Selection is by whole lines. |
+| 42 | Right-click menu: Ask, navigation, Copy, Copy Permalink, File History, Reveal | ✗ | |
+| 43 | Find in file, find in project | ✗ | |
+| 44 | Soft wrap and horizontal scrolling for long lines | ✗ | Long lines are clipped. |
+
+### Shipping
+
+| # | Reviewal | Status | Notes |
+| --- | --- | --- | --- |
+| 45 | App icon (the reticle), signed bundle, DMG release from the Mac | ✗ | Scripts are ours and can move over; they need the Mac. |
+
+## Not on the list yet
+
+Reviewal inherits everything else Zed has: the command palette, the file finder, settings and
+keymap files, extensions, the terminal, the git panel, multiple windows and session restore. None
+of it is review-specific, and `PRODUCT.md` already turns much of it off. Which of these belong in
+the rebuild is a product decision; until it is made they are not counted.
+
+## Decisions
+
+- **The old Remiss app** (GitHub pull request queues, review briefs, structural diffs) is not part
+  of Reviewal. The plan is to delete it once the rebuild is usable day to day, and to move the
+  pieces worth keeping (the LSP client, the text selection element) into the new app first.
+- **Names:** the new crates and the binary are already called `reviewal`. Renaming the repository
+  is Riku's to do at the end.
+
+## How to measure a round
+
+```sh
+cargo test -p reviewal_core -p reviewal_app
+cargo clippy -p reviewal_core -p reviewal_app --all-targets -- -D warnings
+REVIEWAL_CLI="node ../reviewal/cli/dist/cli.js" scripts/reviewal-demo-repo.sh /tmp/reviewal-demo-repo
+REVIEWAL_DEMO_STEP=1 cargo run -p reviewal_app -- /tmp/reviewal-demo-repo
+```
+
+Then walk the table: for each row, look at the same state in both apps and update the status.
+Test hooks match Reviewal's: `REVIEWAL_DEMO_STEP=<n>`, `REVIEWAL_DEMO_ASK="<path>:<a>-<b>|<question>"`
+(+ `REVIEWAL_DEMO_ASK_SUBMIT=1`), `REVIEWAL_AGENT=claude-code|copilot-cli|codex`, plus
+`REVIEWAL_THEME=night|day` and `REVIEWAL_WINDOW_SIZE=<w>x<h>` for screenshots.

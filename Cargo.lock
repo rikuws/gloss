@@ -5366,6 +5366,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "reviewal_app"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "giallo",
+ "gpui",
+ "log",
+ "lucide-icons",
+ "pulldown-cmark",
+ "reviewal_core",
+]
+
+[[package]]
+name = "reviewal_core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "log",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "rgb"
 version = "0.8.53"
 source = "registry+https://github.com/rust-lang/crates.io-index"

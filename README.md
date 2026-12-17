@@ -7,6 +7,17 @@ navigating the surrounding code, keeping review state in one place, and leaving
 clear review feedback. It is not an editor, merge tool, or chat-first code
 assistant.
 
+## Reviewal rebuild
+
+Remiss is being rebuilt into Reviewal, a local-first workspace for reviewing agent-written code,
+on GPUI alone. The new app lives in `crates/reviewal_app` (binary `reviewal`) with its review
+store in `crates/reviewal_core`; `PARITY.md` tracks how close it is. The app described in the
+rest of this file is the old one, and stays until the rebuild replaces it.
+
+```sh
+cargo run -p reviewal_app -- /path/to/a/git/repository
+```
+
 ## Download
 
 - [Latest macOS build](https://github.com/rikuws/remiss/releases/latest/download/remiss-latest-macos.dmg)
