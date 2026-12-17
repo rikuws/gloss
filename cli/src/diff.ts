@@ -123,13 +123,12 @@ export function parseUnifiedDiff(text: string): FileDiff[] {
   return files;
 }
 
-/** Is `line` on `side` visible (commentable) in the diff hunks? Used for GitHub export. */
-export function lineInDiff(f: FileDiff, side: 'old' | 'new', line: number): boolean {
-  for (const h of f.hunks) {
-    for (const l of h.lines) {
-      if (side === 'new' && l.new === line) return true;
-      if (side === 'old' && l.old === line && l.kind === 'del') return true;
-    }
-  }
-  return false;
+/**
+ * Can `start`-`end` on `side` carry one review comment? Both ends must be commentable, and in
+ * the same hunk: GitHub refuses a multi-line comment that spans two hunks, and one refused
+ * comment fails the whole review.
+ */
+export function rangeInDiff(f: FileDiff, side: 'old' | 'new', start: number, end: number): boolean {
+  const has = (h: Hunk, line: number) => h.lines.some((l) => (side === 'new' ? l.new === line : l.old === line && l.kind === 'del'));
+  return f.hunks.some((h) => has(h, start) && has(h, end));
 }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { gitDiff, lineInDiff, parseUnifiedDiff } from '../src/diff.ts';
+import { gitDiff, parseUnifiedDiff, rangeInDiff } from '../src/diff.ts';
 import { openRepo } from '../src/git.ts';
 import { WORKTREE } from '../src/schema.ts';
 import { tmpRepo } from './helpers.ts';
@@ -41,10 +41,10 @@ test('diff names every changed file: added, deleted, renamed, quoted and spaced 
     a.hunks[0]!.lines.map((l) => [l.kind, l.old ?? null, l.new ?? null, l.text]),
     [['ctx', 1, 1, 'one'], ['del', 2, null, 'two'], ['add', null, 2, 'TWO'], ['ctx', 3, 3, 'three'], ['add', null, 4, 'four']],
   );
-  assert.equal(lineInDiff(a, 'new', 4), true);
-  assert.equal(lineInDiff(a, 'old', 2), true);
-  assert.equal(lineInDiff(a, 'old', 1), false, 'an unchanged line is commentable on the new side only');
-  assert.equal(lineInDiff(a, 'new', 9), false);
+  assert.equal(rangeInDiff(a, 'new', 1, 4), true);
+  assert.equal(rangeInDiff(a, 'old', 2, 2), true);
+  assert.equal(rangeInDiff(a, 'old', 1, 1), false, 'an unchanged line is commentable on the new side only');
+  assert.equal(rangeInDiff(a, 'new', 4, 9), false);
 });
 
 // A person's own git config must not change what the diff says: these settings rename or drop
