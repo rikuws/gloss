@@ -36,13 +36,14 @@ pub fn fuzzy_score(query: &str, text: &str) -> Option<i32> {
     let mut previous: Option<char> = None;
     let mut last_match: Option<usize> = None;
     for wanted in query.chars().filter(|c| !c.is_whitespace()) {
-        let wanted = wanted.to_ascii_lowercase();
+        // Any case, not only ASCII: `é` finds `École.md`.
+        let same = |c: char| c == wanted || c.to_lowercase().eq(wanted.to_lowercase());
         loop {
             let (ix, c) = chars.next()?;
             let boundary = previous.is_none_or(|p| !p.is_alphanumeric())
                 || (c.is_uppercase() && previous.is_some_and(|p| p.is_lowercase()));
             previous = Some(c);
-            if c.to_ascii_lowercase() == wanted {
+            if same(c) {
                 score += 1;
                 if boundary {
                     score += 8;
@@ -270,6 +271,13 @@ mod tests {
         assert!(fuzzy_score("fv", "file_view.rs").is_some());
         assert!(fuzzy_score("vf", "file_view.rs").is_none());
         assert!(fuzzy_score("FV", "file_view.rs").is_some());
+        assert!(fuzzy_score("éc", "École.md").is_some());
+        assert!(fuzzy_score("ÉC", "école.md").is_some());
+        assert!(
+            fuzzy_score("e", "École.md").is_some(),
+            "the e of École is not é"
+        );
+        assert!(fuzzy_score("é", "ecole.md").is_none());
         assert!(fuzzy_score("fv", "file_view.rs") > fuzzy_score("fv", "favourites.rs"));
         // Adjacent characters count as adjacent after a multi-byte one.
         assert!(fuzzy_score("ab", "éab") > fuzzy_score("ab", "éaxb"));
