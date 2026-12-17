@@ -194,8 +194,9 @@ pub const ANSWER_DIR_PREFIX: &str = "reviewal-ask-";
 
 /// Where an agent is told to write its answer: a file in a folder of its own that only this
 /// user can open. The temp folder is shared with every user on Linux, and the answer quotes
-/// private code.
-fn answer_path() -> PathBuf {
+/// private code. There is no falling back to a file in the shared folder: without a folder
+/// of its own the question fails.
+fn answer_path() -> std::io::Result<PathBuf> {
     let mut builder = tempfile::Builder::new();
     builder.prefix(ANSWER_DIR_PREFIX);
     #[cfg(unix)]
@@ -204,23 +205,17 @@ fn answer_path() -> PathBuf {
         // Private from the moment it exists, whatever the umask.
         builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
-    match builder.tempdir() {
-        Ok(dir) => dir.keep().join("answer.md"),
-        Err(_) => std::env::temp_dir().join(format!(
-            "{ANSWER_DIR_PREFIX}{}.md",
-            reviewal_core::write::new_id("")
-        )),
-    }
+    Ok(builder.tempdir()?.keep().join("answer.md"))
 }
 
 /// Read-only, non-interactive invocation of `agent` in `root`.
-pub fn invocation(agent: &AgentCli, root: &Path, prompt: &str) -> Invocation {
+pub fn invocation(agent: &AgentCli, root: &Path, prompt: &str) -> std::io::Result<Invocation> {
     let mut command = Command::new(&agent.path);
     command
         .current_dir(root)
         .env("NO_COLOR", "1")
         .env("CI", "1");
-    match agent.kind {
+    Ok(match agent.kind {
         // Non-interactive Copilot denies anything that would need approval; deny writes outright too.
         AgentKind::Copilot => {
             command
@@ -243,7 +238,7 @@ pub fn invocation(agent: &AgentCli, root: &Path, prompt: &str) -> Invocation {
             }
         }
         AgentKind::Codex => {
-            let file = answer_path();
+            let file = answer_path()?;
             command
                 .args([
                     "exec",
@@ -263,7 +258,7 @@ pub fn invocation(agent: &AgentCli, root: &Path, prompt: &str) -> Invocation {
                 answer_file: Some(file),
             }
         }
-    }
+    })
 }
 
 /// What the agent is asked about.
@@ -434,12 +429,14 @@ mod tests {
     #[test]
     fn an_answer_is_written_where_only_this_user_can_read() {
         use std::os::unix::fs::PermissionsExt;
-        let file = answer_path();
+        let file = answer_path().unwrap();
         let dir = file.parent().unwrap();
         let mode = std::fs::metadata(dir).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o700);
         assert!(!file.exists(), "the agent creates the file itself");
-        assert_ne!(answer_path(), file, "each question has its own");
+        let other = answer_path().unwrap();
+        assert_ne!(other, file, "each question has its own");
+        std::fs::remove_dir(other.parent().unwrap()).unwrap();
         std::fs::remove_dir(dir).unwrap();
     }
 

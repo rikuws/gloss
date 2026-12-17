@@ -272,8 +272,9 @@ export async function main(argv: string[], io: Io = { out: (s) => console.log(s)
           from: need(args[0], '<from>'), to: args[1] ?? WORKTREE, paths: p.rest, browser: !v['no-browser'],
         };
         if (typeof v.port === 'string') {
-          o.port = Number(v.port);
-          if (!Number.isInteger(o.port) || o.port < 0 || o.port > 65535) throw new UsageError('--port expects a number from 0 to 65535');
+          // Number() reads '' and ' ' as 0 and '0x10' as 16.
+          o.port = /^\d+$/.test(v.port) ? Number(v.port) : NaN;
+          if (!(o.port <= 65535)) throw new UsageError('--port expects a number from 0 to 65535');
         }
         if (typeof v.walkthrough === 'string') o.walkthrough = v.walkthrough;
         const viewer = await openViewer(ws, o);

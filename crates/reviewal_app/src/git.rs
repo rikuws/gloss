@@ -32,6 +32,24 @@ fn command(root: &Path) -> Command {
     c
 }
 
+/// The web host and the `owner/repo` path of a git remote URL, for the usual hosts.
+pub fn remote_host_and_repo(remote: &str) -> Option<(&str, &str)> {
+    let remote = remote.trim().trim_end_matches(".git");
+    if let Some(rest) = remote.strip_prefix("git@") {
+        return rest.split_once(':');
+    }
+    let (scheme, rest) = remote.split_once("://")?;
+    let rest = rest.rsplit_once('@').map_or(rest, |(_, r)| r);
+    let (host, repo) = rest.split_once('/')?;
+    // `ssh://git@host:22/…`: that port is the ssh server's, not the web site's. A port in
+    // an http(s) remote is the web site's own.
+    let host = match scheme {
+        "http" | "https" => host,
+        _ => host.split_once(':').map_or(host, |(name, _)| name),
+    };
+    Some((host, repo))
+}
+
 pub fn git(root: &Path, args: &[&str]) -> Option<String> {
     let out = command(root).args(args).output().ok()?;
     out.status

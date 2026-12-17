@@ -71,7 +71,7 @@ fn port_matches_the_reference_on_random_input() {
         if g != c.expected {
             rep(
                 0,
-                format!("redact {:?}\n  rs {:?}\n  ts {:?}", c.input, g, c.expected),
+                format!("redact {:?}\n  rs {g:?}\n  ts {:?}", c.input, c.expected),
             );
         }
     }
@@ -81,8 +81,8 @@ fn port_matches_the_reference_on_random_input() {
             rep(
                 1,
                 format!(
-                    "redact_lines {:?}\n  rs {:?}\n  ts {:?}",
-                    c.input, g, c.expected
+                    "redact_lines {:?}\n  rs {g:?}\n  ts {:?}",
+                    c.input, c.expected
                 ),
             );
         }
@@ -92,10 +92,7 @@ fn port_matches_the_reference_on_random_input() {
         if g != c.expected {
             rep(
                 2,
-                format!(
-                    "normalize {:?}\n  rs {:?}\n  ts {:?}",
-                    c.input, g, c.expected
-                ),
+                format!("normalize {:?}\n  rs {g:?}\n  ts {:?}", c.input, c.expected),
             );
         }
     }
@@ -142,8 +139,8 @@ fn port_matches_the_reference_on_random_input() {
             rep(
                 6,
                 format!(
-                    "resolve {:?}\n target {:?}\n  rs {:?}\n  ts {:?}",
-                    c.anchor, c.target, g, c.expected
+                    "resolve {:?}\n target {:?}\n  rs {g:?}\n  ts {:?}",
+                    c.anchor, c.target, c.expected
                 ),
             );
         }

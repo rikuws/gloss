@@ -10,14 +10,7 @@ pub(super) fn permalink(
     start: u32,
     end: u32,
 ) -> Option<String> {
-    let remote = remote.trim().trim_end_matches(".git");
-    let (host, repo) = if let Some(rest) = remote.strip_prefix("git@") {
-        rest.split_once(':')?
-    } else {
-        let rest = remote.split_once("://")?.1;
-        let rest = rest.rsplit_once('@').map(|(_, r)| r).unwrap_or(rest);
-        rest.split_once('/')?
-    };
+    let (host, repo) = git::remote_host_and_repo(remote)?;
     let lines = if start == end {
         format!("L{start}")
     } else {
@@ -243,6 +236,10 @@ mod tests {
         );
         assert_eq!(
             permalink("https://user@github.com/acme/app", "abc", "a.ts", 7, 7),
+            Some("https://github.com/acme/app/blob/abc/a.ts#L7".to_string())
+        );
+        assert_eq!(
+            permalink("ssh://git@github.com:22/acme/app.git", "abc", "a.ts", 7, 7),
             Some("https://github.com/acme/app/blob/abc/a.ts#L7".to_string())
         );
         assert_eq!(permalink("/local/path", "abc", "a.ts", 1, 1), None);

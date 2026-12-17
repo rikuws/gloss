@@ -130,8 +130,17 @@ pub fn search(
             continue;
         }
         let text = String::from_utf8_lossy(&bytes);
-        // At the limit the remaining files are still read, with room for nothing: "there is
-        // more" is said only when there is.
+        // At the limit the remaining files are still read, only to say "there is more" when
+        // there is: the first hit line settles it.
+        if hits >= MAX_HITS {
+            if text
+                .lines()
+                .any(|line| pattern.find_iter(&shown(line)).any(|m| !m.is_empty()))
+            {
+                return (results, true);
+            }
+            continue;
+        }
         let (excerpts, found, more) = excerpts(&text, &pattern, MAX_HITS - hits);
         if found > 0 {
             hits += found;
@@ -148,20 +157,20 @@ pub fn search(
     (results, false)
 }
 
+/// A line as the results show it, which is also what is searched.
+fn shown(line: &str) -> String {
+    let line = crate::file_view::expand_tabs(line);
+    // A minified line would be one endless row.
+    match line.char_indices().nth(MAX_SHOWN_CHARS * 2) {
+        Some((cut, _)) => line[..cut].to_string(),
+        None => line,
+    }
+}
+
 /// The hit lines of `text` (at most `limit`) with their context, merged where they touch,
 /// how many there are, and whether the text has more hit lines than the limit let in.
 fn excerpts(text: &str, pattern: &regex::Regex, limit: usize) -> (Vec<Excerpt>, usize, bool) {
-    let lines: Vec<String> = text
-        .lines()
-        .map(|line| {
-            let line = crate::file_view::expand_tabs(line);
-            // A minified line would be one endless row.
-            match line.char_indices().nth(MAX_SHOWN_CHARS * 2) {
-                Some((cut, _)) => line[..cut].to_string(),
-                None => line,
-            }
-        })
-        .collect();
+    let lines: Vec<String> = text.lines().map(shown).collect();
     let mut found: Vec<(usize, Vec<Range<usize>>)> = Vec::new();
     let mut more = false;
     for (ix, line) in lines.iter().enumerate() {

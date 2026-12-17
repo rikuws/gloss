@@ -104,7 +104,8 @@ pub fn run_agent(
         command,
         stdin,
         answer_file,
-    } = ask::invocation(agent, root, &prompt);
+    } = ask::invocation(agent, root, &prompt)
+        .map_err(|e| format!("Could not make a private folder for the answer: {e}"))?;
     run_command(command, stdin, answer_file, shared).map_err(|err| match err {
         RunError::Start(e) => format!("Could not start {}: {e}", agent.path.display()),
         RunError::Stopped => "stopped".to_string(),
