@@ -149,7 +149,7 @@ impl Workspace {
                             crate::review::ago(commit.time * 1000)
                         )
                         .into(),
-                        key: commit.sha.chars().take(7).collect::<String>().into(),
+                        key: git::short_sha(&commit.sha).to_string().into(),
                     })
                     .collect();
                 let commits = commits
@@ -179,7 +179,7 @@ impl Workspace {
             Some(link) => cx.open_url(link),
             None => {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(sha.to_string()));
-                let short: String = sha.chars().take(7).collect();
+                let short = git::short_sha(sha);
                 self.say(format!("No remote to open; copied {short}"), cx);
             }
         }

@@ -100,7 +100,7 @@ impl FileView {
         let focused = c.input.focus_handle(cx).is_focused(window);
         let name = c.agent.kind.label();
         let agents = ask::available(&self.review.read(cx).state).len();
-        let file = c.seed.path.rsplit('/').next().unwrap_or(&c.seed.path);
+        let file = crate::tree::file_name(&c.seed.path);
         let about = if c.thread.is_some() {
             String::new()
         } else if c.seed.start_line == c.seed.end_line {

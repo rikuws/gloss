@@ -27,6 +27,11 @@ struct Node {
     files: Vec<String>,
 }
 
+/// The last component of a repo-relative path (unix separators).
+pub fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
 /// Every folder that leads to one of `paths`.
 pub fn parents<'a>(paths: impl IntoIterator<Item = &'a str>) -> HashSet<String> {
     let mut out = HashSet::new();

@@ -93,7 +93,7 @@ fn registry() -> Option<&'static Registry> {
 }
 
 fn language_for(registry: &Registry, path: &str) -> Option<String> {
-    let file = path.rsplit('/').next().unwrap_or(path);
+    let file = crate::tree::file_name(path);
     let lower = file.to_ascii_lowercase();
     let ext = lower.rsplit_once('.').map_or("", |(_, e)| e);
     let alias = match ext {

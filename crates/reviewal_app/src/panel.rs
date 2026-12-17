@@ -5,7 +5,7 @@
 
 mod scrollbar;
 
-use crate::git::ReviewBase;
+use crate::git::{short_sha, ReviewBase};
 use crate::review::{byline, color_slot, when, RepoReview, StepRef};
 use crate::theme::{readable, theme, NON_TEXT_MIN, TEXT_MIN};
 use crate::tree::{self, TreeRow};
@@ -570,7 +570,7 @@ impl ReviewPanel {
         let is_current = current == Some(i);
         let is_done = current.is_some_and(|c| i < c);
         let title = keep_last_word(s.body.lines().next().unwrap_or("").trim_end_matches('.'));
-        let file = s.anchor.path.rsplit('/').next().unwrap_or(&s.anchor.path);
+        let file = tree::file_name(&s.anchor.path);
         let loc = if s.anchor.end_line != s.anchor.start_line {
             format!("{file}:{}–{}", s.anchor.start_line, s.anchor.end_line)
         } else {
@@ -716,14 +716,10 @@ fn compared_with(base: Option<&ReviewBase>) -> String {
         Some(b) if b.label.starts_with("walkthrough base") => {
             format!(
                 "Compared with the walkthrough's start · {}",
-                &b.sha[..b.sha.len().min(7)]
+                short_sha(&b.sha)
             )
         }
-        Some(b) => format!(
-            "Compared with {} · {}",
-            b.label,
-            &b.sha[..b.sha.len().min(7)]
-        ),
+        Some(b) => format!("Compared with {} · {}", b.label, short_sha(&b.sha)),
         None => "Compared with your last commit".to_string(),
     }
 }

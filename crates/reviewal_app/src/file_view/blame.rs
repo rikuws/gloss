@@ -323,7 +323,7 @@ impl FileView {
                 .bg(t.hover.opacity(0.4));
             row = match &commit {
                 Some(commit) => {
-                    let short: String = commit.sha.chars().take(7).collect();
+                    let short = git::short_sha(&commit.sha);
                     let link = self
                         .remote
                         .as_deref()

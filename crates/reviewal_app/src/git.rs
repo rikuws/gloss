@@ -26,6 +26,11 @@ pub struct ChangedFile {
     pub removed: u32,
 }
 
+/// The first seven characters of a commit id, as git abbreviates it.
+pub fn short_sha(sha: &str) -> &str {
+    sha.get(..7).unwrap_or(sha)
+}
+
 fn command(root: &Path) -> Command {
     let mut c = Command::new("git");
     c.current_dir(root).env("GIT_OPTIONAL_LOCKS", "0");
@@ -172,7 +177,7 @@ pub fn compute_base(root: &Path, walkthrough_from: Option<&str>) -> Option<Revie
             let head = git(root, &["rev-parse", "HEAD"])?;
             if sha != head {
                 return Some(ReviewBase {
-                    label: format!("walkthrough base {}", &sha[..sha.len().min(7)]),
+                    label: format!("walkthrough base {}", short_sha(&sha)),
                     sha,
                 });
             }
@@ -373,6 +378,13 @@ pub fn show(root: &Path, rev: &str, path: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn short_sha_is_seven_characters_at_most() {
+        assert_eq!(super::short_sha("0123456789abcdef"), "0123456");
+        assert_eq!(super::short_sha("abc"), "abc");
+        assert_eq!(super::short_sha(""), "");
+    }
+
     #[test]
     fn reads_a_file_history() {
         let out = "abc123\u{1f}Ada\u{1f}1700000000\u{1f}Fix: the thing\nnot a commit\ndef456\u{1f}Bo\u{1f}1690000000\u{1f}\n";

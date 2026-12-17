@@ -589,7 +589,7 @@ impl Workspace {
             .bg(t.chrome);
         for (ix, tab) in pane.tabs.iter().enumerate() {
             let active = pane.active == Some(ix);
-            let name = tab.path.rsplit('/').next().unwrap_or(&tab.path).to_string();
+            let name = crate::tree::file_name(&tab.path).to_string();
             let (glyph, path) = match &tab.view {
                 TabView::File(_) => (crate::file_icon::file_icon(&name), tab.path.clone()),
                 TabView::Search(view) => (

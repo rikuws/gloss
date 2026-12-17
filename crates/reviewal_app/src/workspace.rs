@@ -591,7 +591,7 @@ impl Workspace {
         let head = review.head_label.clone().unwrap_or_else(|| "HEAD".into());
         let base = match &review.base {
             Some(b) if b.label.starts_with("walkthrough base") => {
-                b.sha[..b.sha.len().min(7)].to_string()
+                git::short_sha(&b.sha).to_string()
             }
             Some(b) => b.label.clone(),
             None => "last commit".into(),
