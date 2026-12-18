@@ -11,6 +11,11 @@ set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 dest="${1:-$HOME/.copilot/skills}"
 mkdir -p "$dest"
+# Installing replaces what is there: never over the folder the skills are being read from.
+if [ "$(cd "$dest" && pwd -P)" = "$(cd "$here" && pwd -P)" ]; then
+    echo "$dest is where these skills already are; choose another folder" >&2
+    exit 1
+fi
 
 installed=0
 for skill in "$here"/*/; do

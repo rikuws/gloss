@@ -271,7 +271,11 @@ export async function main(argv: string[], io: Io = { out: (s) => console.log(s)
         const o: Parameters<typeof openViewer>[1] = {
           from: need(args[0], '<from>'), to: args[1] ?? WORKTREE, paths: p.rest, browser: !v['no-browser'],
         };
-        if (typeof v.port === 'string') o.port = Number(v.port);
+        if (typeof v.port === 'string') {
+          // Number() reads '' and ' ' as 0 and '0x10' as 16.
+          o.port = /^\d+$/.test(v.port) ? Number(v.port) : NaN;
+          if (!(o.port <= 65535)) throw new UsageError('--port expects a number from 0 to 65535');
+        }
         if (typeof v.walkthrough === 'string') o.walkthrough = v.walkthrough;
         const viewer = await openViewer(ws, o);
         io.out(json ? JSON.stringify({ url: viewer.url }) : `Reviewal viewer: ${viewer.url}\n(Ctrl-C to stop)`);

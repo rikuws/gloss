@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SAMPLE, tmpRepo } from './helpers.ts';
+import { SAMPLE, sh, tmpRepo } from './helpers.ts';
 import { runJson, run } from './cliutil.ts';
 
 test('agent blame: pending record → attach on commit → per-line attribution; survives amend', async () => {
@@ -62,4 +62,40 @@ test('blame record --commit attributes a commit directly', async () => {
   assert.deepEqual([rec.mode, rec.lines], ['commit', 2]);
   const lines = await runJson(r.dir, 'blame', 'a.txt');
   assert.deepEqual(lines.map((l: any) => l.agent?.agent ?? null), [null, 'codex', 'codex']);
+});
+
+test('agent blame follows a file whose name git would quote', async () => {
+  const r = tmpRepo();
+  r.write('src/ünï cödé.ts', 'export const a = 1;\n');
+  r.commit('human init');
+  r.write('src/ünï cödé.ts', 'export const a = 1;\nexport const b = 2;\n');
+  const sha = r.commit('agent edit');
+  await runJson(r.dir, '--agent', 'codex', 'blame', 'record', '--commit', 'HEAD');
+  const lines = await runJson(r.dir, 'blame', 'src/ünï cödé.ts');
+  assert.deepEqual(lines.map((l: any) => [l.origPath, l.commit === sha, l.agent?.agent ?? null]),
+    [['src/ünï cödé.ts', false, null], ['src/ünï cödé.ts', true, 'codex']]);
+});
+
+test('agent blame reads a SHA-256 repository', async (t) => {
+  const r = tmpRepo();
+  try {
+    r.git('init', '-q', '--object-format=sha256', '-b', 'main', 'inner');
+  } catch {
+    return t.skip('this git cannot create SHA-256 repositories');
+  }
+  const dir = join(r.dir, 'inner');
+  const g = (...args: string[]) => sh(dir, 'git', args);
+  g('config', 'user.name', 'Test Human');
+  g('config', 'user.email', 'test@example.invalid');
+  g('config', 'commit.gpgsign', 'false');
+  writeFileSync(join(dir, 'a.ts'), 'one\n');
+  g('add', '-A');
+  g('commit', '-q', '-m', 'init');
+  const lines = await runJson(dir, 'blame', 'a.ts');
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].commit.length, 64);
+  // A first commit is compared with the empty tree, whose name depends on the hash.
+  const rec = await runJson(dir, '--agent', 'codex', 'blame', 'record', '--commit', 'HEAD');
+  assert.deepEqual([rec.files, rec.lines], [1, 1]);
+  assert.equal((await runJson(dir, 'blame', 'a.ts'))[0].agent.agent, 'codex');
 });

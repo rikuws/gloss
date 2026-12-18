@@ -76,6 +76,27 @@ test('gh export: creates a PENDING review (no event), redacts secrets, puts out-
   assert.match(payload.body, /import is unused/);
 });
 
+test('gh export: a note that spans two hunks goes in the body, not in a comment GitHub would refuse', async () => {
+  const r = tmpRepo();
+  const lines = Array.from({ length: 40 }, (_, i) => `const k${i} = ${i};`);
+  r.write('m.ts', lines.join('\n') + '\n');
+  const base = r.commit('base');
+  // Two edits far apart: two hunks, with unchanged lines 9-28 in neither.
+  r.write('m.ts', lines.map((l, i) => (i === 4 || i === 32 ? l + ' // changed' : l)).join('\n') + '\n');
+  const head = r.commit('head');
+  const pr = { number: 7, url: 'https://github.example/o/r/pull/7', baseRefOid: base, headRefOid: head };
+  const across = await runJson(r.dir, 'annotate', 'add', 'm.ts:5-33', '--rev', head, '-m', 'both edits');
+  const within = await runJson(r.dir, 'annotate', 'add', 'm.ts:3-6', '--rev', head, '-m', 'one hunk');
+  const stub = ghStub([{ match: 'pr view 7', out: pr }]);
+  await withEnv(stub.env, async () => {
+    const dry = await runJson(r.dir, 'gh', 'export', '7', '--dry-run');
+    assert.deepEqual(dry.inline, [within.id]);
+    assert.deepEqual(dry.inBody, [across.id]);
+    assert.deepEqual(dry.payload.comments.map((c: any) => [c.start_line, c.line]), [[3, 6]]);
+    assert.match(dry.payload.body, /m\.ts:5-33.*both edits/);
+  });
+});
+
 test('gh export refuses a non-pending result and reports missing gh clearly', async () => {
   const { r, pr } = prRepo();
   await runJson(r.dir, 'annotate', 'add', 'm.ts:8', '--rev', pr.headRefOid, '-m', 'x');

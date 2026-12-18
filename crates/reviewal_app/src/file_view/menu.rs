@@ -215,6 +215,10 @@ mod tests {
             permalink("https://user@github.com/acme/app", "abc", "a.ts", 7, 7),
             Some("https://github.com/acme/app/blob/abc/a.ts#L7".to_string())
         );
+        assert_eq!(
+            permalink("ssh://git@github.com:22/acme/app.git", "abc", "a.ts", 7, 7),
+            Some("https://github.com/acme/app/blob/abc/a.ts#L7".to_string())
+        );
         assert_eq!(permalink("/local/path", "abc", "a.ts", 1, 1), None);
     }
 }

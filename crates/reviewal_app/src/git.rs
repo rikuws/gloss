@@ -42,23 +42,28 @@ pub fn short_sha(sha: &str) -> &str {
     sha.get(..7).unwrap_or(sha)
 }
 
-/// The (host, owner/name) a git remote URL points at, for building web links. Understands
-/// `git@host:owner/name.git` and `scheme://[user@]host/owner/name[.git]`.
-pub fn remote_host_and_repo(remote: &str) -> Option<(&str, &str)> {
-    let remote = remote.trim().trim_end_matches(".git");
-    if let Some(rest) = remote.strip_prefix("git@") {
-        rest.split_once(':')
-    } else {
-        let rest = remote.split_once("://")?.1;
-        let rest = rest.rsplit_once('@').map_or(rest, |(_, r)| r);
-        rest.split_once('/')
-    }
-}
-
 fn command(root: &Path) -> Command {
     let mut c = Command::new("git");
     c.current_dir(root).env("GIT_OPTIONAL_LOCKS", "0");
     c
+}
+
+/// The web host and the `owner/repo` path of a git remote URL, for the usual hosts.
+pub fn remote_host_and_repo(remote: &str) -> Option<(&str, &str)> {
+    let remote = remote.trim().trim_end_matches(".git");
+    if let Some(rest) = remote.strip_prefix("git@") {
+        return rest.split_once(':');
+    }
+    let (scheme, rest) = remote.split_once("://")?;
+    let rest = rest.rsplit_once('@').map_or(rest, |(_, r)| r);
+    let (host, repo) = rest.split_once('/')?;
+    // `ssh://git@host:22/…`: that port is the ssh server's, not the web site's. A port in
+    // an http(s) remote is the web site's own.
+    let host = match scheme {
+        "http" | "https" => host,
+        _ => host.split_once(':').map_or(host, |(name, _)| name),
+    };
+    Some((host, repo))
 }
 
 pub fn git(root: &Path, args: &[&str]) -> Option<String> {
@@ -128,7 +133,8 @@ fn parse_blame(out: &str) -> Vec<Option<Arc<Commit>>> {
             continue;
         }
         let (key, value) = line.split_once(' ').unwrap_or((line, ""));
-        if key.len() == 40 && key.bytes().all(|b| b.is_ascii_hexdigit()) {
+        // SHA-1 or SHA-256 object names.
+        if matches!(key.len(), 40 | 64) && key.bytes().all(|b| b.is_ascii_hexdigit()) {
             let at = value
                 .split(' ')
                 .nth(1)
@@ -336,6 +342,8 @@ pub fn file_hunks(root: &Path, against: &str, path: &str) -> Vec<Hunk> {
             "diff",
             "--no-color",
             "--no-ext-diff",
+            // The file's own lines, not what a `textconv` filter makes of them.
+            "--no-textconv",
             "--no-renames",
             "-U0",
             against,
@@ -439,9 +447,131 @@ mod tests {
         assert!(std::sync::Arc::ptr_eq(first, rows[1].as_ref().unwrap()));
         assert!(rows[2].is_none(), "not committed yet");
         assert!(super::parse_blame("").is_empty());
+        // A SHA-256 repository names its commits with 64 digits.
+        let long = "b".repeat(64);
+        let rows = super::parse_blame(&format!("{long} 1 1 1\nauthor Eve\n\tline\n"));
+        assert_eq!(rows[0].as_ref().unwrap().author, "Eve");
     }
 
     use super::*;
+
+    /// A scratch repository with one commit on `main`, then a `work` branch.
+    fn repo() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let run = |args: &[&str]| {
+            let out = command(root).args(args).output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+        };
+        run(&["init", "-q", "-b", "main"]);
+        run(&["config", "user.name", "Test"]);
+        run(&["config", "user.email", "test@example.invalid"]);
+        run(&["config", "commit.gpgsign", "false"]);
+        run(&["config", "core.autocrlf", "false"]);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.ts"), "one\ntwo\nthree\n").unwrap();
+        std::fs::write(root.join("gone.ts"), "bye\n").unwrap();
+        std::fs::write(root.join(".gitignore"), "ignored/\n").unwrap();
+        run(&["add", "-A"]);
+        run(&["commit", "-q", "-m", "base"]);
+        run(&["checkout", "-q", "-b", "work"]);
+        dir
+    }
+
+    #[test]
+    fn reads_a_real_repository() {
+        let dir = repo();
+        let root = dir.path();
+        // On the default branch's own commit there is nothing to compare with.
+        assert_eq!(compute_base(root, None), None);
+        std::fs::write(root.join("src/a.ts"), "one\nTWO\nthree\n").unwrap();
+        std::fs::write(root.join("src/sp ace é.ts"), "new\n").unwrap();
+        std::fs::remove_file(root.join("gone.ts")).unwrap();
+        std::fs::create_dir_all(root.join("ignored")).unwrap();
+        std::fs::write(root.join("ignored/x"), "x\n").unwrap();
+        let committed = command(root)
+            .args(["commit", "-q", "-m", "change", "src/a.ts"])
+            .status()
+            .unwrap();
+        assert!(committed.success());
+        std::fs::write(root.join("src/a.ts"), "one\nTWO\nthree\nFIVE\n").unwrap();
+
+        let base = compute_base(root, None).expect("a branch ahead of main has a base");
+        assert_eq!(base.label, "main");
+        assert_eq!(Some(base.sha.clone()), git(root, &["rev-parse", "main"]));
+        assert_eq!(head_label(root).as_deref(), Some("work"));
+
+        let (_, files) = status(root);
+        let seen: Vec<(&str, char)> = files.iter().map(|f| (f.path.as_str(), f.status)).collect();
+        assert_eq!(
+            seen,
+            [
+                ("gone.ts", 'D'),
+                ("src/a.ts", 'M'),
+                ("src/sp ace é.ts", '?')
+            ]
+        );
+        assert_eq!(
+            diff_names(root, &base.sha),
+            [('D', "gone.ts".to_string()), ('M', "src/a.ts".to_string())]
+        );
+        let stat = numstat(root, &base.sha);
+        assert_eq!(stat.get("src/a.ts"), Some(&(2, 1)));
+        assert_eq!(stat.get("gone.ts"), Some(&(0, 1)));
+        assert_eq!(
+            list_files(root),
+            [".gitignore", "gone.ts", "src/a.ts", "src/sp ace é.ts"]
+        );
+        assert_eq!(
+            file_hunks(root, &base.sha, "src/a.ts"),
+            [
+                Hunk {
+                    new_start: 2,
+                    new_count: 1,
+                    old_start: 2,
+                    removed: vec!["two".into()],
+                },
+                Hunk {
+                    new_start: 4,
+                    new_count: 1,
+                    old_start: 3,
+                    removed: Vec::new(),
+                }
+            ]
+        );
+        assert_eq!(
+            show(root, &base.sha, "src/a.ts").as_deref(),
+            Some("one\ntwo\nthree\n")
+        );
+        assert_eq!(show(root, &base.sha, "src/nope.ts"), None);
+        let rows = blame(root, "src/a.ts");
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].as_ref().unwrap().summary, "base");
+        assert_eq!(rows[1].as_ref().unwrap().summary, "change");
+        assert!(rows[3].is_none(), "the added line is not committed");
+        let log = history(root, "src/a.ts", 10);
+        let summaries: Vec<&str> = log.iter().map(|c| c.summary.as_str()).collect();
+        assert_eq!(summaries, ["change", "base"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hunks_are_of_the_file_itself_whatever_filters_git_is_set_up_with() {
+        let dir = repo();
+        let root = dir.path();
+        std::fs::write(root.join(".gitattributes"), "*.ts diff=upper\n").unwrap();
+        for (key, value) in [
+            ("diff.upper.textconv", "tr a-z A-Z <"),
+            ("diff.mnemonicPrefix", "true"),
+        ] {
+            let set = command(root).args(["config", key, value]).status().unwrap();
+            assert!(set.success());
+        }
+        std::fs::write(root.join("src/a.ts"), "one\nthree\n").unwrap();
+        let hunks = file_hunks(root, "HEAD", "src/a.ts");
+        assert_eq!(hunks.len(), 1);
+        assert_eq!(hunks[0].removed, ["two"]);
+    }
 
     #[test]
     fn a_second_file_header_is_not_a_removed_line() {

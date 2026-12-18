@@ -118,6 +118,7 @@ export class Workspace {
   }
 
   reply(idOrPrefix: string, body: string, origin?: string): Annotation {
+    if (!body.trim()) throw new UsageError('reply is empty');
     const a = this.getAnnotation(idOrPrefix);
     const payload: { annotationId: string; body: string; origin?: string } = { annotationId: a.id, body: redact(body) };
     if (origin) payload.origin = origin;
@@ -198,6 +199,7 @@ export class Workspace {
 
   listAnnotations(f: { path?: string; status?: 'open' | 'resolved' | 'all'; target?: string } = {}): Located<Annotation>[] {
     const status = f.status ?? 'open';
+    if (!['open', 'resolved', 'all'].includes(status)) throw new UsageError('status must be one of open, resolved, all');
     const path = f.path ? repoPath(this.repo, f.path) : undefined;
     const items = [...this.state().annotations.values()]
       .filter((a) => status === 'all' || a.status === status)

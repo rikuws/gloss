@@ -604,8 +604,9 @@ fn poll(input: PollInput) -> PollResult {
     let head = git::git(root, &["rev-parse", "HEAD"]).unwrap_or_default();
     let (status_raw, mut files) = git::status(root);
     let fingerprint = format!(
-        "{head}\0{}\0{status_raw}",
-        walkthrough_from.clone().unwrap_or_default()
+        "{head}\0{}\0{status_raw}\0{}",
+        walkthrough_from.clone().unwrap_or_default(),
+        stamps(root, &files)
     );
     let git_state = (fingerprint != input.fingerprint).then(|| {
         let base = git::compute_base(root, walkthrough_from.as_deref());
@@ -649,6 +650,24 @@ fn poll(input: PollInput) -> PollResult {
         events,
         git: git_state,
     }
+}
+
+/// When each changed file was last written, and its size. `git status` reads the same for a
+/// modified file however often it is edited again, so without this the line counts of a file
+/// an agent keeps working on would stand still.
+fn stamps(root: &Path, files: &[ChangedFile]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for file in files {
+        let meta = std::fs::symlink_metadata(root.join(&file.path)).ok();
+        let modified = meta
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+        let _ = write!(out, "{modified}:{};", meta.map_or(0, |m| m.len()));
+    }
+    out
 }
 
 /// Lines in an untracked file, for the "+N" readout. Large files (logs, binaries) are not read.
@@ -761,6 +780,52 @@ fn millis_from_iso(iso: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_follow_a_file_that_is_edited_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(root)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.name", "Test"]);
+        git(&["config", "user.email", "test@example.invalid"]);
+        git(&["config", "commit.gpgsign", "false"]);
+        std::fs::write(root.join("a.ts"), "one\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "base"]);
+        std::fs::write(root.join("a.ts"), "one\ntwo\n").unwrap();
+
+        let store = EventStore::for_repo(root).unwrap();
+        let poll_with = |fingerprint: &str| {
+            poll(PollInput {
+                root: root.to_path_buf(),
+                store: store.clone(),
+                version: store.version(),
+                walkthrough_from: None,
+                fingerprint: fingerprint.to_string(),
+            })
+        };
+        let counts = |g: &GitSnapshot| (g.files[0].added, g.files[0].removed);
+        let first = poll_with("").git.expect("the first poll reads git");
+        assert_eq!(counts(&first), (1, 0));
+        assert!(
+            poll_with(&first.fingerprint).git.is_none(),
+            "nothing changed: nothing is read again"
+        );
+        // Still " M a.ts" to `git status`, but the counts are no longer right.
+        std::fs::write(root.join("a.ts"), "one\ntwo\nthree\n").unwrap();
+        let second = poll_with(&first.fingerprint)
+            .git
+            .expect("an edit to a file that was already modified is noticed");
+        assert_eq!(counts(&second), (2, 0));
+    }
 
     #[test]
     fn parses_iso_like_javascript() {

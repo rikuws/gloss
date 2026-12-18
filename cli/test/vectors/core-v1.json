@@ -105,6 +105,46 @@
   {
    "input": "secret=aaaaaaaaaaaaaaaa.api_key=bbbbbbbbbbbb1 password: ünïcödé-secret=abcdefghijk12",
    "expected": "secret=aaaaaaaaaaaaaaaa.api_key=[REDACTED] password: ünïcödé-secret=[REDACTED]"
+  },
+  {
+   "input": "TOKENaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expected": "TOKENaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "input": "token﻿aaaaaaaaaaaaaaaaaaaaaaaa",
+   "expected": "token [REDACTED]"
+  },
+  {
+   "input": "Bearer bbbbbbbbbbbbbbbbbbbbbbbb",
+   "expected": "Bearer [REDACTED]"
+  },
+  {
+   "input": "Bearer ſſſſſſſſſſſſſſſſſſſſſſſſ",
+   "expected": "Bearer ſſſſſſſſſſſſſſſſſſſſſſſſ"
+  },
+  {
+   "input": "paſſword = \"hunter2hunter2\"",
+   "expected": "paſſword = \"hunter2hunter2\""
+  },
+  {
+   "input": "toKen cccccccccccccccccccccccc",
+   "expected": "toKen cccccccccccccccccccccccc"
+  },
+  {
+   "input": "password= \"hunter2hunter2\"",
+   "expected": "password= \"hunter2hunter2\""
+  },
+  {
+   "input": "password = \"hunter2hunter2\"",
+   "expected": "password = \"[REDACTED]\""
+  },
+  {
+   "input": "api_Key: s3cr3tvalue1234",
+   "expected": "api_Key: s3cr3tvalue1234"
+  },
+  {
+   "input": "httpſ://user:pa55word@example.com/x",
+   "expected": "httpſ://user:pa55word@example.com/x"
   }
  ],
  "redactLines": [

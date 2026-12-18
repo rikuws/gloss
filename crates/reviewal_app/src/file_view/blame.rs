@@ -443,6 +443,13 @@ mod tests {
         let want = Some("https://github.com/acme/app/commit/abc".to_string());
         assert_eq!(commit_link("git@github.com:acme/app.git", "abc"), want);
         assert_eq!(commit_link("https://u@github.com/acme/app\n", "abc"), want);
+        let ssh = "ssh://git@github.com:22/acme/app.git";
+        assert_eq!(commit_link(ssh, "abc"), want);
+        assert_eq!(
+            commit_link("https://gitea.internal:8443/acme/app.git", "abc"),
+            Some("https://gitea.internal:8443/acme/app/commit/abc".to_string()),
+            "a web port stays"
+        );
         assert_eq!(commit_link("/local/path", "abc"), None);
     }
 

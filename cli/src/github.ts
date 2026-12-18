@@ -7,7 +7,7 @@
  *           so nothing is published until the user submits the review on GitHub.
  */
 import { spawnSync } from 'node:child_process';
-import { lineInDiff, gitDiff, type FileDiff } from './diff.ts';
+import { gitDiff, rangeInDiff, type FileDiff } from './diff.ts';
 import { tryGit } from './git.ts';
 import { redact } from './redact.ts';
 import type { Annotation } from './state.ts';
@@ -173,7 +173,7 @@ export function buildReviewPayload(ws: Workspace, info: PrInfo, ids: string[]): 
     const items = chosen.filter((a) => a.anchor.side === side);
     for (const { item: a, at } of ws.locate(items, side === 'new' ? info.headRefOid : base)) {
       const f = side === 'new' ? files.get(a.anchor.path) : byOld.get(a.anchor.path);
-      const ok = at && f && lineInDiff(f, side, at.startLine) && lineInDiff(f, side, at.endLine);
+      const ok = at && f && rangeInDiff(f, side, at.startLine, at.endLine);
       if (ok) {
         const gside = side === 'new' ? 'RIGHT' : 'LEFT';
         const c: ReviewComment = { path: f.path, body: commentBody(a), line: at.endLine, side: gside };
