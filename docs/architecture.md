@@ -29,6 +29,10 @@ The event schema is version 1 and has two implementations that must agree byte f
 `cli/test/vectors/core-v1.json`; `crates/reviewal_core/tests/vectors.rs` replays them against
 the Rust code. Change both sides together and regenerate the vectors.
 
+`cli/scripts/fuzz-vectors.ts` writes random cases for the same functions, and the ignored test
+`crates/reviewal_core/tests/fuzz.rs` replays them. It is not part of CI: run it when redaction
+or anchoring changes on either side (the script's header has the two commands).
+
 ## `crates/reviewal_core`
 
 No UI and no GPUI. One module per concern:
@@ -50,7 +54,8 @@ file view, text input, tabs, panes, pickers and scrollbars are this crate's own.
 
 | Module | What it does |
 | --- | --- |
-| `main` | Arguments, key bindings, menus, the settings watcher, opening windows. |
+| `main` | Arguments, the settings watcher, opening windows. |
+| `keymap` | Every key binding and the menu bar. |
 | `launch` | What a launch asks for, and handing it to an instance that is already running (a Unix socket only this user can reach). |
 | `workspace` | The window: review bar, panel, panes of tabs, status bar. |
 | `review` | The live review model. It polls the event log and the working tree, so an agent's new note shows up within a second. |
