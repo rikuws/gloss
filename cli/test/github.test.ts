@@ -106,7 +106,7 @@ test('gh export refuses a non-pending result and reports missing gh clearly', as
     assert.equal(res.code, 1);
     assert.match(res.err, /expected PENDING/);
   });
-  await withEnv({ REVIEWAL_GH: '/nonexistent/gh' }, async () => {
+  await withEnv({ GLOSS_GH: '/nonexistent/gh' }, async () => {
     const res = await run(r.dir, 'gh', 'export', '7');
     assert.match(res.err, /gh auth login/);
   });

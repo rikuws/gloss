@@ -7,14 +7,14 @@ import { SAMPLE, tmpRepo } from './helpers.ts';
 
 const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
 
-test('MCP server exposes Reviewal tools and attributes calls to the MCP client', async () => {
+test('MCP server exposes Gloss tools and attributes calls to the MCP client', async () => {
   const r = tmpRepo();
   r.write('m.ts', SAMPLE);
   const c1 = r.commit('init');
   r.write('m.ts', SAMPLE + 'export const z = 1;\n');
   const transport = new StdioClientTransport({
     command: process.execPath, args: [CLI, 'mcp'], cwd: r.dir,
-    env: { ...process.env as Record<string, string>, REVIEWAL_MODEL: 'test-model', REVIEWAL_SESSION: 'sess-42' },
+    env: { ...process.env as Record<string, string>, GLOSS_MODEL: 'test-model', GLOSS_SESSION: 'sess-42' },
   });
   const client = new Client({ name: 'test-agent', version: '1.0.0' });
   await client.connect(transport);

@@ -1,4 +1,4 @@
-// Reviewal viewer. Vanilla JS, no dependencies, no network beyond this local server.
+// Gloss viewer. Vanilla JS, no dependencies, no network beyond this local server.
 // All user/agent text is inserted with textContent, never parsed as HTML, to stay XSS-safe.
 
 const $ = (sel) => document.querySelector(sel);
@@ -27,7 +27,7 @@ function el(tag, attrs = {}, ...children) {
 
 async function api(path, body) {
   const res = await fetch(path, body === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Reviewal': '1' }, body: JSON.stringify(body),
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Gloss': '1' }, body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || res.statusText);

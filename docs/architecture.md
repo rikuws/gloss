@@ -1,11 +1,11 @@
 # Architecture
 
-Reviewal has two halves that never talk to each other directly. Agents write a review with the
-`reviewal` command-line tool; the app reads the same files and shows the review on the code.
+Gloss has two halves that never talk to each other directly. Agents write a review with the
+`gloss` command-line tool; the app reads the same files and shows the review on the code.
 
 ```
-agent ──► cli/ (CLI, MCP server) ──► <git-common-dir>/reviewal/events.jsonl ◄──► app
-                                     refs/notes/reviewal/*  (only if you share notes)
+agent ──► cli/ (CLI, MCP server) ──► <git-common-dir>/gloss/events.jsonl ◄──► app
+                                     refs/notes/gloss/*  (only if you share notes)
 ```
 
 ## The store
@@ -23,33 +23,33 @@ redacted before anything is written.
 The event schema is version 1 and has two implementations that must agree byte for byte:
 
 - `cli/src` (TypeScript) is the reference.
-- `crates/reviewal_core` (Rust) is a port of it.
+- `crates/gloss_core` (Rust) is a port of it.
 
 `cli/scripts/gen-vectors.ts` writes test vectors from the TypeScript code into
-`cli/test/vectors/core-v1.json`; `crates/reviewal_core/tests/vectors.rs` replays them against
+`cli/test/vectors/core-v1.json`; `crates/gloss_core/tests/vectors.rs` replays them against
 the Rust code. Change both sides together and regenerate the vectors.
 
 `cli/scripts/fuzz-vectors.ts` writes random cases for the same functions, and the ignored test
-`crates/reviewal_core/tests/fuzz.rs` replays them. It is not part of CI: run it when redaction
+`crates/gloss_core/tests/fuzz.rs` replays them. It is not part of CI: run it when redaction
 or anchoring changes on either side (the script's header has the two commands).
 
-## `crates/reviewal_core`
+## `crates/gloss_core`
 
 No UI and no GPUI. One module per concern:
 
 | Module | What it does |
 | --- | --- |
 | `schema` | The event types of schema v1. |
-| `store` | Reading and appending the event log, the lock, and the one-time move of data written under the old LocalDelta name. |
+| `store` | Reading and appending the event log, the lock, and the one-time move of data written under the old names (Reviewal, LocalDelta). |
 | `state` | The reducer: events in, the current review out. |
 | `anchor` | Finding a note's lines again in a changed file. |
 | `redact` | Secret redaction. |
 | `blame` | Agent blame: which agent session wrote each line. |
 | `write` | Creating events from the app (reply, resolve, reopen). |
 
-## `crates/reviewal_app`
+## `crates/gloss_app`
 
-The app, binary `reviewal`. It is written against GPUI and nothing else from an editor: the
+The app, binary `gloss`. It is written against GPUI and nothing else from an editor: the
 file view, text input, tabs, panes, pickers and scrollbars are this crate's own.
 
 | Module | What it does |
@@ -68,7 +68,7 @@ file view, text input, tabs, panes, pickers and scrollbars are this crate's own.
 | `picker` | The file finder and the command palette. |
 | `input` | The text field behind the composer, the find bar and the pickers. |
 | `markdown`, `syntax` | Rendering note text, and colouring code (TextMate grammars). |
-| `theme`, `ui`, `file_icon` | Reviewal Night and Day, the shared type scale and controls, file glyphs. |
+| `theme`, `ui`, `file_icon` | Gloss Night and Day, the shared type scale and controls, file glyphs. |
 | `settings`, `state` | The settings file, and what is remembered between launches. |
 
 Logic that can be tested without a window (selection arithmetic, the input model, word diff,
@@ -76,9 +76,9 @@ settings parsing, launch requests) lives in plain functions with unit tests besi
 
 ## `cli/`
 
-The TypeScript package behind the `reviewal` command: the CLI, an MCP server (`reviewal mcp`),
-a language server that shows notes in other editors (`reviewal lsp`), and a local web viewer
-(`reviewal diff open`). `reviewal open` starts the app. See `cli/README.md`.
+The TypeScript package behind the `gloss` command: the CLI, an MCP server (`gloss mcp`),
+a language server that shows notes in other editors (`gloss lsp`), and a local web viewer
+(`gloss diff open`). `gloss open` starts the app. See `cli/README.md`.
 
 `cli/skills` holds agent skills that drive the CLI.
 

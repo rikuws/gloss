@@ -34,7 +34,7 @@ test('annotate add/list/reply/resolve/reopen round-trip through the event log', 
   assert.equal((await runJson(r.dir, 'annotate', 'list')).length, 1);
 
   // human-readable JSONL in the git common dir, schema-versioned
-  const lines = readFileSync(join(r.dir, '.git/reviewal/events.jsonl'), 'utf8').trim().split('\n');
+  const lines = readFileSync(join(r.dir, '.git/gloss/events.jsonl'), 'utf8').trim().split('\n');
   assert.equal(lines.length, 4);
   for (const l of lines) assert.equal(JSON.parse(l).v, 1);
 });
@@ -55,7 +55,7 @@ test('secrets are never written to the log', async () => {
   const { r } = setup();
   r.write('src/cfg.ts', 'export const cfg = {\n  token: "ghp_' + 'Z'.repeat(36) + '",\n};\n');
   await runJson(r.dir, 'annotate', 'add', 'src/cfg.ts:2', '-m', 'leaked ghp_' + 'Z'.repeat(36) + ' here');
-  const raw = readFileSync(join(r.dir, '.git/reviewal/events.jsonl'), 'utf8');
+  const raw = readFileSync(join(r.dir, '.git/gloss/events.jsonl'), 'utf8');
   assert.ok(!raw.includes('ghp_'), raw);
 });
 
@@ -98,6 +98,7 @@ test('usage errors are reported with exit code 2', async () => {
   assert.equal((await run(r.dir, 'blame', 'nope.ts')).code, 2);
   for (const port of ['abc', '', '  ', '0x10', '-1', '1.5', '70000']) {
     assert.equal((await run(r.dir, 'diff', 'open', 'HEAD', `--port=${port}`, '--no-browser')).code, 2, `--port '${port}'`);
+    assert.equal((await run(r.dir, 'diff', `--port=${port}`, '--no-browser')).code, 2, `bare diff, --port '${port}'`);
   }
 });
 
@@ -105,7 +106,7 @@ test('torn final line in the log is skipped, not fatal', () => {
   const { r } = setup();
   const ws = Workspace.open(r.dir);
   ws.addAnnotation({ path: 'src/m.ts', startLine: 1, body: 'ok' });
-  const p = join(r.dir, '.git/reviewal/events.jsonl');
+  const p = join(r.dir, '.git/gloss/events.jsonl');
   require_append(p, '{"v":1,"id":"x');
   const res = ws.store.read();
   assert.equal(res.events.length, 1);

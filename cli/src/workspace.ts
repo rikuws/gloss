@@ -32,13 +32,13 @@ export interface Located<T> {
 /** Determine the acting identity from explicit input, environment, or git config. */
 export function resolveActor(repo: Repo, explicit?: Partial<Actor>): Actor {
   const env = process.env;
-  const agent = explicit?.name ?? env.REVIEWAL_AGENT;
+  const agent = explicit?.name ?? env.GLOSS_AGENT;
   if (explicit?.kind === 'human' || (!agent && explicit?.kind !== 'agent')) {
     return { kind: 'human', name: explicit?.name ?? configGet(repo, 'user.name') ?? env.USER ?? 'unknown' };
   }
   const a: Actor = { kind: explicit?.kind ?? 'agent', name: agent ?? 'agent' };
-  const session = explicit?.session ?? env.REVIEWAL_SESSION;
-  const model = explicit?.model ?? env.REVIEWAL_MODEL;
+  const session = explicit?.session ?? env.GLOSS_SESSION;
+  const model = explicit?.model ?? env.GLOSS_MODEL;
   if (session) a.session = session;
   if (model) a.model = model;
   return a;

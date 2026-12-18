@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-// test/vectors/core-v1.json is the contract other implementations (the Rust crate, `crates/reviewal_core`)
+// test/vectors/core-v1.json is the contract other implementations (the Rust crate, `crates/gloss_core`)
 // are tested against. If the TS reference changes behaviour, this fails until the vectors are
 // regenerated (node scripts/gen-vectors.ts > test/vectors/core-v1.json) and copied to the port.
 test('cross-language vectors are current with the TypeScript reference', () => {

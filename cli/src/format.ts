@@ -1,4 +1,4 @@
-/** Plain-text rendering of Reviewal objects for the CLI. */
+/** Plain-text rendering of Gloss objects for the CLI. */
 import { shortSha } from './git.ts';
 import type { Actor, Anchor } from './schema.ts';
 import type { Annotation, Highlight, Walkthrough } from './state.ts';

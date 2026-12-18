@@ -1,11 +1,11 @@
 {
-  "name": "reviewal",
+  "name": "gloss",
   "private": true,
   "version": "0.1.0",
   "description": "Local-first agent code-review workspace: anchored notes, walkthroughs and agent blame stored in your git repo.",
   "license": "MIT",
   "type": "module",
-  "bin": { "reviewal": "dist/cli.js", "localdelta": "dist/cli.js" },
+  "bin": { "gloss": "dist/cli.js", "reviewal": "dist/cli.js", "localdelta": "dist/cli.js" },
   "files": ["dist", "README.md", "LICENSE"],
   "engines": { "node": ">=22.18" },
   "scripts": {

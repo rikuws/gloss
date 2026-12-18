@@ -1,6 +1,6 @@
 /**
  * Cross-language test vectors: the TypeScript implementation is the reference; ports (the Rust
- * `reviewal_core` crate in Reviewal) must reproduce every output exactly.
+ * `gloss_core` crate in Gloss) must reproduce every output exactly.
  *
  *   node scripts/gen-vectors.ts > test/vectors/core-v1.json
  */

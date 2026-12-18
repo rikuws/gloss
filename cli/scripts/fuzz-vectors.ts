@@ -4,7 +4,7 @@
  * redaction or anchoring changes.
  *
  *   node scripts/fuzz-vectors.ts <seed> > /tmp/fuzz.json
- *   REVIEWAL_FUZZ_VECTORS=/tmp/fuzz.json cargo test -p reviewal_core --test fuzz -- --ignored --nocapture
+ *   GLOSS_FUZZ_VECTORS=/tmp/fuzz.json cargo test -p gloss_core --test fuzz -- --ignored --nocapture
  *
  * The inputs lean on what regex engines disagree about: Unicode whitespace, case folding,
  * line ends, and text that almost matches a secret rule.

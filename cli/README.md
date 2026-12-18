@@ -1,14 +1,14 @@
-# Reviewal
+# Gloss
 
 A local-first code-review workspace for coding agents and the humans who supervise them.
 
-With Reviewal, agents (Claude Code, Copilot CLI, Codex, anything that speaks MCP or can run a CLI)
+With Gloss, agents (Claude Code, Copilot CLI, Codex, anything that speaks MCP or can run a CLI)
 and humans can:
 - leave **line-anchored comments and highlights** on a diff
 - build **numbered walkthroughs** of a change
 - record **agent blame**: which agent session, model and prompt produced which lines
 
-You read all of it in the Reviewal app (`reviewal open`), in a local diff viewer in your browser, or
+You read all of it in the Gloss app (`gloss open`), in a local diff viewer in your browser, or
 **inline in your editor** through LSP (VS Code, JetBrains, Neovim).
 
 Everything is stored as plain JSON lines inside your repo's `.git` directory. There is no server, no
@@ -18,41 +18,42 @@ yourself, and it goes through your own `gh` CLI.
 ## Install
 
 ```sh
-npm ci && npm run build && npm link   # puts `reviewal` on PATH (Node >= 22.18)
+npm ci && npm run build && npm link   # puts `gloss` on PATH (Node >= 22.18)
 ```
 
 ## Quick tour
 
 ```sh
 # An agent (or you) annotates the working tree. Line numbers refer to the working tree by default.
-reviewal --agent claude-code annotate add src/auth.ts:42-48 -m "Token is compared with ==; use timingSafeEqual" --severity blocker
-reviewal highlight add src/auth.ts:10 --label "entry point" --group tour
-reviewal annotate list                 # notes follow the code as it moves
-reviewal annotate resolve a0mxyz       # ids accept unique prefixes
+gloss --agent claude-code annotate add src/auth.ts:42-48 -m "Token is compared with ==; use timingSafeEqual" --severity blocker
+gloss highlight add src/auth.ts:10 --label "entry point" --group tour
+gloss annotate list                 # notes follow the code as it moves
+gloss annotate resolve a0mxyz       # ids accept unique prefixes
 
 # A walkthrough of a change
-reviewal walkthrough create main --title "Session refactor"        # main..working tree
-reviewal walkthrough step w0mxyz src/session.ts:12-30 -m "New store interface"
-reviewal diff open main --walkthrough w0mxyz                       # opens http://127.0.0.1:<port>
+gloss walkthrough create main --title "Session refactor"        # main..working tree
+gloss walkthrough step w0mxyz src/session.ts:12-30 -m "New store interface"
+gloss diff open main --walkthrough w0mxyz                       # opens http://127.0.0.1:<port>
 
 # Agent blame
-reviewal hooks install                 # opt-in post-commit hook; keeps blame across rebase/amend
-reviewal --agent claude-code --session $SID --model opus blame record --prompt "add rate limiting"
+gloss hooks install                 # opt-in post-commit hook; keeps blame across rebase/amend
+gloss --agent claude-code --session $SID --model opus blame record --prompt "add rate limiting"
 git commit -am "rate limiting"           # the hook attaches the record to the commit
-reviewal blame src/limiter.ts
+gloss blame src/limiter.ts
 ```
 
 ### The app
 
-`reviewal open [<path>[:<line>]]` shows the current repository in the Reviewal app, at that file and
+`gloss open [<path>[:<line>]]` shows the current repository in the Gloss app, at that file and
 line, or at the first walkthrough step when you name none. If the app is already running, the request
 goes to it. The command looks for the app in this checkout's `target/release` and `target/debug`, then
-in `/Applications`; set `REVIEWAL_IDE` to the binary's path to use another. `--dry-run` prints what
+in `/Applications`; set `GLOSS_IDE` to the binary's path to use another. `--dry-run` prints what
 it would start.
 
 ### Viewer
 
-`reviewal diff open <from> [<to>] [-- paths]` starts a viewer on `127.0.0.1` and prints its URL.
+`gloss diff [<from>] [<to>] [-- paths]` starts a viewer on `127.0.0.1` and prints its URL
+(`<from>` defaults to `HEAD`, `<to>` to the working tree; `gloss diff open ...` is the same).
 `<to>` defaults to the working tree. The viewer shows:
 - annotations inline, with the author (🤖 for agents), severity, and re-anchoring confidence
 - highlights
@@ -67,8 +68,8 @@ the viewer are attributed to you, even if an agent launched the viewer.
 ### Agents: MCP
 
 ```sh
-claude mcp add reviewal -- reviewal mcp               # Claude Code
-# Others: run `reviewal mcp` as a stdio server.
+claude mcp add gloss -- gloss mcp               # Claude Code
+# Others: run `gloss mcp` as a stdio server.
 ```
 
 | Tool | What it does |
@@ -79,12 +80,12 @@ claude mcp add reviewal -- reviewal mcp               # Claude Code
 | `diff_open` | start the viewer and return its URL |
 | `blame_record` | record that this session produced the current changes |
 
-The agent's name comes from the MCP `clientInfo`. Set `REVIEWAL_SESSION` and `REVIEWAL_MODEL` in
+The agent's name comes from the MCP `clientInfo`. Set `GLOSS_SESSION` and `GLOSS_MODEL` in
 the launcher to record the session and model too.
 
 ### Editors: LSP
 
-`reviewal lsp` shows agent notes **inline**:
+`gloss lsp` shows agent notes **inline**:
 - `💬 claude-code with opus: … · View thread ›` at the end of the line, with the full thread on hover
 - **agent blame**, e.g. `🤖 claude-code · opus · 2 hours ago · "prompt"`, on lines an agent wrote
 - underlines and status-bar messages through diagnostics
@@ -97,33 +98,33 @@ Notes are re-anchored against the **unsaved buffer**. Setup for VS Code, JetBrai
 ### GitHub (uses `gh`, so your existing auth just works)
 
 ```sh
-reviewal gh import 123                 # PR review comments → local annotations (idempotent)
-reviewal gh export 123 --dry-run       # show exactly what would be sent
-reviewal gh export 123 [<id>...]       # create a PENDING review; you submit it on github.com
+gloss gh import 123                 # PR review comments → local annotations (idempotent)
+gloss gh export 123 --dry-run       # show exactly what would be sent
+gloss gh export 123 [<id>...]       # create a PENDING review; you submit it on github.com
 ```
 
 Export never submits:
-- The request has no `event` field, and Reviewal checks that GitHub answers `PENDING`.
+- The request has no `event` field, and Gloss checks that GitHub answers `PENDING`.
 - Notes on lines outside the PR diff go into the review body.
 - Secrets are redacted.
 
 ### Sharing without a server (optional)
 
 ```sh
-reviewal notes push origin   # events + blame → refs/notes/reviewal/* on your git remote
-reviewal notes pull origin   # fetch, merge (cat_sort_uniq), import
+gloss notes push origin   # events + blame → refs/notes/gloss/* on your git remote
+gloss notes pull origin   # fetch, merge (cat_sort_uniq), import
 ```
 
 ## Threat model: what leaves the machine
 
-**Nothing leaves the machine unless you run one of the commands below.** Reviewal has no analytics,
+**Nothing leaves the machine unless you run one of the commands below.** Gloss has no analytics,
 no update check and no other remote.
 
 | Command | Network | Destination | What is sent |
 |---|---|---|---|
 | `gh import <pr>` | via `gh` | GitHub API (your `gh` host) | `gh pr view` (reads PR number, URL, base/head SHAs) and `GET pulls/<n>/comments` |
 | `gh export <pr>` | via `gh` | GitHub API | `gh pr view`, then **one** `POST pulls/<n>/reviews` with the selected notes: body, path, line, side. No `event`, so the review stays pending. `--dry-run` skips the POST |
-| `notes push [remote]` | via `git push` | your git remote | `refs/notes/reviewal/*`: review events (incl. redacted code snapshots used for anchoring) and blame records |
+| `notes push [remote]` | via `git push` | your git remote | `refs/notes/gloss/*`: review events (incl. redacted code snapshots used for anchoring) and blame records |
 | `notes pull [remote]` | via `git fetch` | your git remote | fetches the same refs |
 
 Everything else makes **no outbound connection**:
@@ -133,9 +134,9 @@ Everything else makes **no outbound connection**:
 
 | Data | Where it lives |
 |---|---|
-| Event log | `.git/reviewal/events.jsonl` (mode 0600) |
-| Pending blame | `.git/reviewal/blame-pending.jsonl`. Line *hashes* only, never code |
-| Shared notes | `refs/notes/reviewal/*`. Never pushed unless you run `notes push` |
+| Event log | `.git/gloss/events.jsonl` (mode 0600) |
+| Pending blame | `.git/gloss/blame-pending.jsonl`. Line *hashes* only, never code |
+| Shared notes | `refs/notes/gloss/*`. Never pushed unless you run `notes push` |
 
 **How this is tested** (`test/egress.test.ts`):
 1. **Runtime guard.** A full session runs under a `node --import` guard that blocks and logs any
@@ -169,8 +170,8 @@ Everything else makes **no outbound connection**:
   - Rejects a `Host` header that isn't loopback (DNS rebinding).
   - Requires a custom header on POSTs (CSRF).
   - Sends a strict CSP. The page loads no external assets, and agent text is never inserted as HTML.
-- **GitHub auth.** Reviewal never reads or stores your token. `gh` does auth.
-- **Out of scope.** Other software running as your user can read `.git/reviewal`, as with any
+- **GitHub auth.** Gloss never reads or stores your token. `gh` does auth.
+- **Out of scope.** Other software running as your user can read `.git/gloss`, as with any
   file in your repo.
 
 ## Development
@@ -193,14 +194,16 @@ npm run dev -- annotate list   # run from source (Node strips types; no build st
 | `src/open.ts` | starting the app |
 | `src/github.ts` | the only remote access |
 | `src/blame.ts`, `src/notes.ts` | git notes |
-| `scripts/gen-vectors.ts` | writes `test/vectors/core-v1.json`, which the Rust port in `crates/reviewal_core` is tested against |
+| `scripts/gen-vectors.ts` | writes `test/vectors/core-v1.json`, which the Rust port in `crates/gloss_core` is tested against |
 
 The Rust crate must give the same answers as this code. After a change to anchoring, redaction, the
 reducer or the schema, regenerate the vectors (`node scripts/gen-vectors.ts > test/vectors/core-v1.json`)
 and make the same change in the crate.
 
-The package also installs the command as `localdelta`, Reviewal's name until 2026-12-11, so
-post-commit hooks installed under that name keep working. `reviewal hooks install` replaces them.
+The package also installs the command as `reviewal` and `localdelta`, Gloss's names until
+2026-12-18 and 2026-12-11, so post-commit hooks installed under those names keep working. Review
+data written under either name (`.git/<old name>`, `refs/notes/<old name>/*`) moves to the
+`gloss` names on first use. `gloss hooks install` replaces them.
 
 Runtime dependencies:
 - `@modelcontextprotocol/sdk`

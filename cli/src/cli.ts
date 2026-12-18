@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-/** `reviewal` command-line entry point. */
+/** `gloss` command-line entry point. */
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import { WORKTREE, type Actor, type Severity, type Side } from './schema.ts';
 import { UsageError, Workspace, type AnchorInput } from './workspace.ts';
 import { formatAnnotation, formatHighlight, formatWalkthrough } from './format.ts';
 
-const HELP = `reviewal — local-first agent code review (all data stays in your repo's .git dir)
+const HELP = `gloss — local-first agent code review (all data stays in your repo's .git dir)
 
 Annotations
   annotate add <path>:<line>[-<end>] -m <text> [--severity info|suggestion|warning|blocker]
@@ -23,8 +23,10 @@ Walkthroughs
   walkthrough step <walkthrough-id> <path>:<line>[-<end>] -m <text> [--side old|new]
   walkthrough list | walkthrough show <id>
 Viewer / integrations
-  open [<path>[:<line>]] [--dry-run]    show this repo in Reviewal (default: first walkthrough step)
-  diff open <from> [<to>] [-- <paths>...] [--port <n>] [--no-browser] [--walkthrough <id>]
+  open [<path>[:<line>]] [--dry-run]    show this repo in Gloss (default: first walkthrough step)
+  diff [<from>] [<to>] [-- <paths>...] [--port <n>] [--no-browser] [--walkthrough <id>]
+                                        review a diff in the browser (<from> defaults to HEAD,
+                                        <to> to the working tree; "diff open" is the same)
   mcp                                   MCP server on stdio
   lsp                                   Language server on stdio (diagnostics/hover/code actions)
 GitHub (only network use; runs the \`gh\` CLI with your existing auth)
@@ -35,14 +37,14 @@ Agent blame
   blame attach [<rev>]                  attach pending records to a commit (post-commit hook)
   blame <file>                          show which agent session produced each line
 Sharing (optional; git only)
-  notes export | notes import           event log <-> refs/notes/reviewal/*
+  notes export | notes import           event log <-> refs/notes/gloss/*
   notes push [<remote>] | notes pull [<remote>]
   hooks install                         install post-commit hook for agent blame
 
 Global options
   -C <dir>        run as if started in <dir>
   --json          machine-readable output
-  --agent <name>  act as an agent (also REVIEWAL_AGENT); --session, --model (REVIEWAL_SESSION/MODEL)
+  --agent <name>  act as an agent (also GLOSS_AGENT); --session, --model (GLOSS_SESSION/MODEL)
   --human         act as the human git user
 `;
 
@@ -156,10 +158,15 @@ export async function main(argv: string[], io: Io = { out: (s) => console.log(s)
   try {
     p = parse(argv);
   } catch (err) {
-    io.err(`reviewal: ${(err as Error).message}\n\n${HELP}`);
+    io.err(`gloss: ${(err as Error).message}\n\n${HELP}`);
     return 2;
   }
-  const [cmd, sub, ...args] = p.positionals;
+  let [cmd, sub, ...args] = p.positionals;
+  // `gloss diff [<from> [<to>]]` is short for `gloss diff open ...`.
+  if (cmd === 'diff' && sub !== 'open') {
+    args = sub ? [sub, ...args] : [];
+    sub = 'open';
+  }
   const v = p.values;
   if (!cmd || v.help || cmd === 'help') {
     io.out(HELP);
@@ -186,7 +193,7 @@ export async function main(argv: string[], io: Io = { out: (s) => console.log(s)
     if (cmd === 'open') {
       const { openInIde } = await import('./open.ts');
       const r = openInIde(ws, sub, { dryRun: Boolean(v['dry-run']) });
-      emit(r, () => r.opened ? `opened ${r.target} in Reviewal` : `would run: ${r.ide} ${r.args.join(' ')}`);
+      emit(r, () => r.opened ? `opened ${r.target} in Gloss` : `would run: ${r.ide} ${r.args.join(' ')}`);
       return 0;
     }
     switch (`${cmd} ${sub ?? ''}`.trim()) {
@@ -269,7 +276,7 @@ export async function main(argv: string[], io: Io = { out: (s) => console.log(s)
       case 'diff open': {
         const { openViewer } = await import('./viewer/server.ts');
         const o: Parameters<typeof openViewer>[1] = {
-          from: need(args[0], '<from>'), to: args[1] ?? WORKTREE, paths: p.rest, browser: !v['no-browser'],
+          from: args[0] ?? 'HEAD', to: args[1] ?? WORKTREE, paths: p.rest, browser: !v['no-browser'],
         };
         if (typeof v.port === 'string') {
           // Number() reads '' and ' ' as 0 and '0x10' as 16.
@@ -278,7 +285,7 @@ export async function main(argv: string[], io: Io = { out: (s) => console.log(s)
         }
         if (typeof v.walkthrough === 'string') o.walkthrough = v.walkthrough;
         const viewer = await openViewer(ws, o);
-        io.out(json ? JSON.stringify({ url: viewer.url }) : `Reviewal viewer: ${viewer.url}\n(Ctrl-C to stop)`);
+        io.out(json ? JSON.stringify({ url: viewer.url }) : `Gloss viewer: ${viewer.url}\n(Ctrl-C to stop)`);
         // Ctrl-C is this command's to handle, not the viewer library's (the MCP server and the
         // language server use it too, and must not be exited from inside it).
         const onSig = () => { void viewer.close(); };
@@ -329,7 +336,7 @@ export async function main(argv: string[], io: Io = { out: (s) => console.log(s)
       const remote = args[0] ?? 'origin';
       if (sub === 'export') { const r = notes.exportNotes(ws); emit(r, () => `exported ${r.events} event(s) on ${r.commits} commit(s)`); return 0; }
       if (sub === 'import') { const r = notes.importNotes(ws); emit(r, () => `imported ${r.added} new event(s)`); return 0; }
-      if (sub === 'push') { notes.pushNotes(ws, remote); io.out(`pushed refs/notes/reviewal/* to ${remote}`); return 0; }
+      if (sub === 'push') { notes.pushNotes(ws, remote); io.out(`pushed refs/notes/gloss/* to ${remote}`); return 0; }
       if (sub === 'pull') { const r = notes.pullNotes(ws, remote); emit(r, () => `fetched from ${remote}; imported ${r.added} new event(s)`); return 0; }
     }
     if (cmd === 'hooks' && sub === 'install') {
@@ -337,16 +344,22 @@ export async function main(argv: string[], io: Io = { out: (s) => console.log(s)
       io.out(installHooks(ws));
       return 0;
     }
-    io.err(`reviewal: unknown command "${[cmd, sub].filter(Boolean).join(' ')}"\n\n${HELP}`);
+    io.err(`gloss: unknown command "${[cmd, sub].filter(Boolean).join(' ')}"\n\n${HELP}`);
     return 2;
   } catch (err) {
-    io.err(`reviewal: ${(err as Error).message}`);
+    io.err(`gloss: ${(err as Error).message}`);
     return err instanceof UsageError ? 2 : 1;
   }
 }
 
 // `import.meta.main` is true when this module is the process entry point (Node >= 22.18 / 24.2).
 if ((import.meta as ImportMeta & { main?: boolean }).main) {
+  // Gloss was called Reviewal until 2026-12-18: a REVIEWAL_* variable set in a hook or an agent's
+  // configuration still counts where its GLOSS_* successor is not set.
+  for (const [key, value] of Object.entries(process.env)) {
+    const renamed = key.startsWith('REVIEWAL_') ? `GLOSS_${key.slice('REVIEWAL_'.length)}` : undefined;
+    if (renamed && process.env[renamed] === undefined) process.env[renamed] = value;
+  }
   main(process.argv.slice(2)).then((code) => {
     if (code !== 0) process.exitCode = code;
   });
