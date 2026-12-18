@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+/// What a launch asks to see.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Request {
     /// The folder (or a file inside the repository) to review.

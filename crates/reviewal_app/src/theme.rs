@@ -14,6 +14,7 @@ pub const NON_TEXT_MIN: f32 = 3.0;
 pub const UI_FONT: &str = "Geist";
 pub const MONO_FONT: &str = "Geist Mono";
 
+/// The colours of code.
 #[derive(Clone, Debug)]
 pub struct Syntax {
     pub comment: Hsla,
@@ -29,6 +30,7 @@ pub struct Syntax {
     pub tag: Hsla,
 }
 
+/// Every colour and font the app draws with, for Night or Day.
 #[derive(Clone, Debug)]
 pub struct Theme {
     pub dark: bool,
@@ -193,8 +195,8 @@ impl Theme {
     /// then the system appearance. Fonts and the code size come from the settings.
     pub fn resolve(appearance: WindowAppearance, settings: &Settings) -> Self {
         let forced = match std::env::var("REVIEWAL_THEME").ok().as_deref() {
-            Some("day") | Some("light") => ThemeMode::Day,
-            Some("night") | Some("dark") => ThemeMode::Night,
+            Some("day" | "light") => ThemeMode::Day,
+            Some("night" | "dark") => ThemeMode::Night,
             _ => settings.theme,
         };
         let mut theme = match forced {

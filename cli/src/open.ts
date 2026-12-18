@@ -1,7 +1,7 @@
 /**
  * `reviewal open [<path>[:<line>]]`: show the current repository in Reviewal.
  *
- * Opens the repo folder plus a file at a line in its own window. If the IDE is already running, the
+ * Opens the repo folder plus a file at a line in its own window. If the app is already running, the
  * request is handed to it (a second launch forwards and exits). With no path, it opens the first
  * walkthrough step, else the first open note. Local process spawn only; no network.
  */

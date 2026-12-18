@@ -12,6 +12,7 @@ use std::{
     sync::OnceLock,
 };
 
+/// The agent CLIs Ask knows how to run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentKind {
     Copilot,
@@ -61,6 +62,7 @@ impl AgentKind {
     }
 }
 
+/// An agent CLI found on this machine.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AgentCli {
     pub kind: AgentKind,
@@ -308,8 +310,7 @@ pub fn build_prompt(root: &Path, c: &AskContext) -> String {
     let against = c
         .base
         .as_ref()
-        .map(|b| b.1.clone())
-        .unwrap_or_else(|| "HEAD".into());
+        .map_or_else(|| "HEAD".into(), |b| b.1.clone());
     let diff = Command::new("git")
         .args([
             "diff",

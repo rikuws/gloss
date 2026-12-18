@@ -118,6 +118,8 @@ pub fn run_agent(
     })
 }
 
+/// Why an agent run produced no answer: it would not start, the reviewer stopped it, its
+/// output could not be read, or it exited with an error.
 #[derive(Debug)]
 pub enum RunError {
     Start(String),

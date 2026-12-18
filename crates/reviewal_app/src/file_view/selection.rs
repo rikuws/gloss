@@ -5,6 +5,7 @@
 
 use std::ops::Range;
 
+/// A place in the file: 1-based line, and byte offset into the line as displayed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Pos {
     pub line: u32,
@@ -80,8 +81,7 @@ fn line(lines: &[String], n: u32) -> &str {
     (n as usize)
         .checked_sub(1)
         .and_then(|ix| lines.get(ix))
-        .map(String::as_str)
-        .unwrap_or("")
+        .map_or("", String::as_str)
 }
 
 /// `col` pulled back to a character boundary inside `text`.
@@ -216,8 +216,7 @@ pub fn vertical(pos: Pos, delta: i32, goal: usize, lines: &[String]) -> Pos {
     let col = text
         .char_indices()
         .nth(goal)
-        .map(|(at, _)| at)
-        .unwrap_or(text.len());
+        .map_or(text.len(), |(at, _)| at);
     Pos::new(target as u32, col)
 }
 
@@ -235,13 +234,11 @@ pub fn word_at(text: &str, col: usize) -> Range<usize> {
         .rev()
         .take_while(|(_, ch)| class(*ch) == kind)
         .last()
-        .map(|(at, _)| at)
-        .unwrap_or(col);
+        .map_or(col, |(at, _)| at);
     let end = text[col..]
         .char_indices()
         .find(|(_, ch)| class(*ch) != kind)
-        .map(|(at, _)| col + at)
-        .unwrap_or(text.len());
+        .map_or(text.len(), |(at, _)| col + at);
     start..end
 }
 

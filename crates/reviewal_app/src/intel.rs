@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// What changed in a folder's code intelligence.
 pub enum IntelEvent {
     /// The folder was trusted: documents can be opened with their servers now.
     Trusted,
@@ -31,6 +32,7 @@ struct Running {
     _listen: Task<()>,
 }
 
+/// The language servers of one folder, and what they have reported.
 pub struct Intel {
     root: PathBuf,
     /// The root as the file system names it: servers report paths that way.

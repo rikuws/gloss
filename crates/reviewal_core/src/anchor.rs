@@ -1,4 +1,4 @@
-//! Content-based anchors: a port of `src/anchor.ts`. Results must match the TypeScript reference
+//! Content-based anchors: a port of `cli/src/anchor.ts`. Results must match the TypeScript reference
 //! exactly (see `tests/vectors.rs`), so string lengths, columns and bigrams are measured in UTF-16
 //! code units like JavaScript, and iteration orders that break ties are preserved.
 
@@ -7,18 +7,25 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
+/// How many lines above and below the anchored lines a snapshot keeps.
 pub const CONTEXT: usize = 3;
+/// The lowest similarity (0 to 1) at which changed lines still count as the anchored ones.
 pub const FUZZY_THRESHOLD: f64 = 0.7;
 const NEIGHBORHOOD: i64 = 40;
 const MAX_HITS_PER_LINE: usize = 200;
 
+/// Which side of a diff an anchor points at.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
+    /// The file as it was at the start of the range (removed lines live here).
     Old,
+    /// The file as it is at the end of the range, or in the working tree.
     New,
 }
 
+/// The anchored lines and their surroundings as they were when the anchor was made, redacted.
+/// This is what lets an anchor be found again after the file changes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AnchorSnapshot {
     pub lines: Vec<String>,
@@ -27,6 +34,8 @@ pub struct AnchorSnapshot {
     pub hash: String,
 }
 
+/// Where a note, highlight or walkthrough step points: lines (and optionally columns) of a file
+/// at a revision, with a snapshot of their content. Lines and columns are 1-based.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Anchor {
@@ -42,14 +51,19 @@ pub struct Anchor {
     pub snapshot: AnchorSnapshot,
 }
 
+/// How [`resolve_anchor`] found the lines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Method {
+    /// Unchanged, at the line numbers the anchor recorded.
     Exact,
+    /// Unchanged, but at other line numbers.
     Moved,
+    /// Edited: the closest lines above [`FUZZY_THRESHOLD`].
     Fuzzy,
 }
 
+/// Where an anchor's lines are in the current text, and how sure that is (`confidence`, 0 to 1).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Resolved {
@@ -126,6 +140,8 @@ pub fn normalize(line: &str) -> String {
     out.trim_matches(is_js_space).to_string()
 }
 
+/// The hash stored in a snapshot: the first 16 hex digits of SHA-256 over the normalised
+/// context and lines.
 pub fn snapshot_hash(before: &[String], lines: &[String], after: &[String]) -> String {
     let mut h = Sha256::new();
     let sep = "\u{0}".to_string();
@@ -143,6 +159,8 @@ pub fn snapshot_hash(before: &[String], lines: &[String], after: &[String]) -> S
     hex[..16].to_string()
 }
 
+/// Snapshot lines `start_line..=end_line` (1-based) of a file, with [`CONTEXT`] lines either
+/// side. The whole file is redacted first. Fails when the range is outside the file.
 pub fn make_snapshot(
     file_lines: &[String],
     start_line: u32,
@@ -246,7 +264,7 @@ fn seq_similarity(want: &[String], have: &[String]) -> f64 {
     }
     let mut s = 0.0;
     for i in &used {
-        s += line_similarity(&want[*i], have.get(*i).map(String::as_str).unwrap_or(""));
+        s += line_similarity(&want[*i], have.get(*i).map_or("", String::as_str));
     }
     s / used.len() as f64
 }
@@ -290,6 +308,7 @@ pub struct PreparedText {
 }
 
 impl PreparedText {
+    /// Split `text` into lines and index their normalised forms.
     pub fn new(text: &str) -> Self {
         let lines = split_lines(text);
         // Compared as the snapshot was stored: with multi-line private keys redacted whole.
@@ -310,7 +329,7 @@ fn with_cols(
     method: Method,
     lines: &[String],
 ) -> Resolved {
-    let line_len = |n: usize| lines.get(n).map(|l| js_len(l)).unwrap_or(0) as u32;
+    let line_len = |n: usize| lines.get(n).map_or(0, |l| js_len(l)) as u32;
     Resolved {
         start_line: (start + 1) as u32,
         end_line: (start + len) as u32,

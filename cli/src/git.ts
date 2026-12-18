@@ -1,5 +1,5 @@
 /** Thin, typed wrappers around the local `git` binary. Never touches the network. */
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isRepoRelativePath, isSafeRev, WORKTREE } from './schema.ts';
@@ -172,17 +172,4 @@ export function headSha(repo: Repo): string | null {
 
 export function shortSha(sha: string): string {
   return sha === WORKTREE ? 'worktree' : sha.slice(0, 8);
-}
-
-export function remoteUrl(repo: Repo, remote = 'origin'): string | null {
-  return configGet(repo, `remote.${remote}.url`);
-}
-
-export function isAncestor(repo: Repo, a: string, b: string): boolean {
-  try {
-    execFileSync('git', ['merge-base', '--is-ancestor', a, b], { cwd: repo.root, stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
-  }
 }

@@ -26,6 +26,7 @@ type StoreVersion = (Option<SystemTime>, u64);
 const POLL: Duration = Duration::from_millis(700);
 const RUN_POLL: Duration = Duration::from_millis(120);
 
+/// A walkthrough step, by its walkthrough and its position in it (0-based).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StepRef {
     pub walkthrough_id: String,
@@ -69,6 +70,8 @@ impl Drop for AskRun {
     }
 }
 
+/// The open repository's review: the reduced event log, git's view of the working tree, and
+/// the answers that are running.
 pub struct RepoReview {
     pub root: PathBuf,
     pub store: EventStore,
@@ -410,37 +413,7 @@ impl RepoReview {
         file_text: String,
         cx: &mut Context<Self>,
     ) {
-        // Context for the prompt: the walkthrough, the base, and the thread so far (minus the question itself).
-        let walkthrough = self
-            .walkthrough()
-            .map(|w| (w.title.clone(), byline(&w.actor).0));
-        let base = self.base.as_ref().map(|b| (b.label.clone(), b.sha.clone()));
-        let mut history: Vec<(String, String)> = Vec::new();
-        if let Some(a) = self.state.annotations.iter().find(|a| a.id == thread) {
-            history.push((byline(&a.actor).0, a.body.clone()));
-            history.extend(
-                a.replies
-                    .iter()
-                    .map(|r| (byline(&r.actor).0, r.body.clone())),
-            );
-        }
-        if history
-            .last()
-            .is_some_and(|(_, b)| b.trim() == question.trim())
-        {
-            history.pop();
-        }
-        let ctx = AskContext {
-            path: seed.path.clone(),
-            start_line: seed.start_line,
-            end_line: seed.end_line,
-            file_text,
-            walkthrough,
-            step: seed.step.clone(),
-            base,
-            thread: history,
-            question: question.clone(),
-        };
+        let ctx = self.ask_context(&thread, &seed, &question, file_text);
         let shared = Arc::new(Mutex::new(RunShared::default()));
         {
             let (root, agent, shared) = (self.root.clone(), agent.clone(), shared.clone());
@@ -471,43 +444,7 @@ impl RepoReview {
             let tick = second != last_second;
             last_second = second;
             let alive = this.update(cx, |this, cx| {
-                let Some(run) = this.asks.get_mut(&key) else {
-                    return false;
-                };
-                // Re-render for new output and, once a second, for the elapsed-time readout.
-                if delta.is_empty() && done.is_none() && !tick {
-                    return true;
-                }
-                run.output.push_str(&delta);
-                let path = run.seed.path.clone();
-                match done {
-                    None => {}
-                    Some(Ok(answer)) if !answer.trim().is_empty() => {
-                        let actor = run.agent.actor.clone();
-                        if let Err(err) = this.store.reply(&actor, &key, answer.trim()) {
-                            log::error!("could not save the answer: {err:#}");
-                        }
-                        this.asks.remove(&key);
-                        this.reload();
-                    }
-                    Some(Ok(_)) => {
-                        run.error = Some(format!(
-                            "{} finished without an answer.",
-                            run.agent.kind.label()
-                        ));
-                        run._task = None;
-                    }
-                    Some(Err(err)) => {
-                        run.error = Some(err);
-                        run._task = None;
-                    }
-                }
-                if finished {
-                    cx.notify();
-                } else {
-                    cx.emit(ReviewEvent::AskProgress { path });
-                }
-                true
+                this.apply_run_tick(&key, &delta, done, tick, cx)
             });
             if finished || !alive.unwrap_or(false) {
                 break;
@@ -526,6 +463,98 @@ impl RepoReview {
                 _task: Some(task),
             },
         );
+    }
+
+    /// What the agent is told besides the question: the walkthrough, the base, and the thread
+    /// so far (minus the question itself).
+    fn ask_context(
+        &self,
+        thread: &str,
+        seed: &AskSeed,
+        question: &str,
+        file_text: String,
+    ) -> AskContext {
+        let walkthrough = self
+            .walkthrough()
+            .map(|w| (w.title.clone(), byline(&w.actor).0));
+        let base = self.base.as_ref().map(|b| (b.label.clone(), b.sha.clone()));
+        let mut history: Vec<(String, String)> = Vec::new();
+        if let Some(a) = self.state.annotations.iter().find(|a| a.id == thread) {
+            history.push((byline(&a.actor).0, a.body.clone()));
+            history.extend(
+                a.replies
+                    .iter()
+                    .map(|r| (byline(&r.actor).0, r.body.clone())),
+            );
+        }
+        if history
+            .last()
+            .is_some_and(|(_, b)| b.trim() == question.trim())
+        {
+            history.pop();
+        }
+        AskContext {
+            path: seed.path.clone(),
+            start_line: seed.start_line,
+            end_line: seed.end_line,
+            file_text,
+            walkthrough,
+            step: seed.step.clone(),
+            base,
+            thread: history,
+            question: question.to_string(),
+        }
+    }
+
+    /// One poll of a running ask: append what the agent wrote since the last one and, when it
+    /// has finished, save its answer as a reply or keep its error on the run. Returns false
+    /// once the run is gone (stopped, or replaced by a retry), so its poll loop ends.
+    fn apply_run_tick(
+        &mut self,
+        key: &str,
+        delta: &str,
+        done: Option<Result<String, String>>,
+        tick: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let finished = done.is_some();
+        let Some(run) = self.asks.get_mut(key) else {
+            return false;
+        };
+        // Re-render for new output and, once a second, for the elapsed-time readout.
+        if delta.is_empty() && done.is_none() && !tick {
+            return true;
+        }
+        run.output.push_str(delta);
+        let path = run.seed.path.clone();
+        match done {
+            None => {}
+            Some(Ok(answer)) if !answer.trim().is_empty() => {
+                let actor = run.agent.actor.clone();
+                if let Err(err) = self.store.reply(&actor, key, answer.trim()) {
+                    log::error!("could not save the answer: {err:#}");
+                }
+                self.asks.remove(key);
+                self.reload();
+            }
+            Some(Ok(_)) => {
+                run.error = Some(format!(
+                    "{} finished without an answer.",
+                    run.agent.kind.label()
+                ));
+                run._task = None;
+            }
+            Some(Err(err)) => {
+                run.error = Some(err);
+                run._task = None;
+            }
+        }
+        if finished {
+            cx.notify();
+        } else {
+            cx.emit(ReviewEvent::AskProgress { path });
+        }
+        true
     }
 }
 
@@ -597,10 +626,9 @@ fn poll(input: PollInput) -> PollResult {
         }
         let against = base
             .as_ref()
-            .map(|b| b.sha.clone())
-            .unwrap_or_else(|| "HEAD".into());
+            .map_or_else(|| "HEAD".into(), |b| b.sha.clone());
         let counts = git::numstat(root, &against);
-        for f in files.iter_mut() {
+        for f in &mut files {
             if let Some((a, r)) = counts.get(&f.path) {
                 (f.added, f.removed) = (*a, *r);
             } else if f.status == '?' {
@@ -720,10 +748,10 @@ pub fn ago(then: i64) -> String {
 
 /// "37 minutes ago" plus the exact UTC time for a tooltip.
 pub fn when(iso: &str) -> (String, String) {
-    let exact = iso
-        .get(..16)
-        .map(|s| format!("{} UTC", s.replace('T', " ")))
-        .unwrap_or_else(|| iso.to_string());
+    let exact = iso.get(..16).map_or_else(
+        || iso.to_string(),
+        |s| format!("{} UTC", s.replace('T', " ")),
+    );
     (relative_time(iso), exact)
 }
 

@@ -1,3 +1,32 @@
 [workspace]
 resolver = "2"
 members = ["crates/reviewal_core", "crates/reviewal_app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+# Versions for what both crates use, so they cannot drift apart.
+[workspace.dependencies]
+log = "0.4"
+regex = "1"
+serde_json = "1"
+tempfile = "3"
+
+# Beyond clippy's defaults. CI runs clippy with `-D warnings`, so these fail the build.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+cloned_instead_of_copied = "warn"
+dbg_macro = "warn"
+explicit_iter_loop = "warn"
+implicit_clone = "warn"
+map_unwrap_or = "warn"
+redundant_clone = "warn"
+semicolon_if_nothing_returned = "warn"
+todo = "warn"
+uninlined_format_args = "warn"
+unnested_or_patterns = "warn"

@@ -10,12 +10,23 @@ use std::sync::Arc;
 /// The revision the review compares against.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReviewBase {
-    /// e.g. "origin/main" or "walkthrough base"
+    /// e.g. "origin/main" or "walkthrough base 1a2b3c4"
     pub label: String,
     /// Full commit sha (a merge base with HEAD).
     pub sha: String,
 }
 
+/// How the label of a base taken from the walkthrough's first revision starts.
+const WALKTHROUGH_BASE: &str = "walkthrough base";
+
+impl ReviewBase {
+    /// Whether this is where the walkthrough started, rather than a branch the reviewer knows.
+    pub fn is_walkthrough_start(&self) -> bool {
+        self.label.starts_with(WALKTHROUGH_BASE)
+    }
+}
+
+/// A file that differs from the review base.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChangedFile {
     pub path: String,
@@ -24,6 +35,24 @@ pub struct ChangedFile {
     /// Lines added / removed against the review base (or HEAD).
     pub added: u32,
     pub removed: u32,
+}
+
+/// The first seven characters of a commit id, as git abbreviates it.
+pub fn short_sha(sha: &str) -> &str {
+    sha.get(..7).unwrap_or(sha)
+}
+
+/// The (host, owner/name) a git remote URL points at, for building web links. Understands
+/// `git@host:owner/name.git` and `scheme://[user@]host/owner/name[.git]`.
+pub fn remote_host_and_repo(remote: &str) -> Option<(&str, &str)> {
+    let remote = remote.trim().trim_end_matches(".git");
+    if let Some(rest) = remote.strip_prefix("git@") {
+        rest.split_once(':')
+    } else {
+        let rest = remote.split_once("://")?.1;
+        let rest = rest.rsplit_once('@').map_or(rest, |(_, r)| r);
+        rest.split_once('/')
+    }
 }
 
 fn command(root: &Path) -> Command {
@@ -191,7 +220,7 @@ pub fn compute_base(root: &Path, walkthrough_from: Option<&str>) -> Option<Revie
             let head = git(root, &["rev-parse", "HEAD"])?;
             if sha != head {
                 return Some(ReviewBase {
-                    label: format!("walkthrough base {}", &sha[..sha.len().min(7)]),
+                    label: format!("{WALKTHROUGH_BASE} {}", short_sha(&sha)),
                     sha,
                 });
             }
@@ -394,6 +423,13 @@ pub fn show(root: &Path, rev: &str, path: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn short_sha_is_seven_characters_at_most() {
+        assert_eq!(super::short_sha("0123456789abcdef"), "0123456");
+        assert_eq!(super::short_sha("abc"), "abc");
+        assert_eq!(super::short_sha(""), "");
+    }
+
     #[test]
     fn reads_a_file_history() {
         let out = "abc123\u{1f}Ada\u{1f}1700000000\u{1f}Fix: the thing\nnot a commit\ndef456\u{1f}Bo\u{1f}1690000000\u{1f}\n";

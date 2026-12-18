@@ -1,8 +1,8 @@
-//! Reviewal core for Reviewal: the review store, reducer and content-based anchors.
+//! Reviewal's core: the review store, reducer and content-based anchors.
 //!
-//! This is a port of the TypeScript reference in `cli/src` in this repo (schema v1). Both read and
+//! This is a port of the TypeScript reference in `cli/src` (schema v1). Both read and
 //! write the same `<git-common-dir>/reviewal/events.jsonl`, so agents can keep using the
-//! `reviewal` CLI and MCP server while the IDE shows and edits the same notes.
+//! `reviewal` CLI and MCP server while the app shows and edits the same notes.
 //! `tests/vectors.rs` checks this crate against vectors generated from the TypeScript code.
 
 pub mod anchor;

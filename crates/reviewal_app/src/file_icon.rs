@@ -4,7 +4,7 @@ use crate::ui::Icon;
 
 /// The glyph for the file called `name` (a bare name or a path).
 pub fn file_icon(name: &str) -> Icon {
-    let name = name.rsplit('/').next().unwrap_or(name);
+    let name = crate::tree::file_name(name);
     let lower = name.to_ascii_lowercase();
     match lower.as_str() {
         "cargo.lock" | "package-lock.json" | "yarn.lock" | "pnpm-lock.yaml" | "bun.lockb"

@@ -8,8 +8,8 @@ and humans can:
 - build **numbered walkthroughs** of a change
 - record **agent blame**: which agent session, model and prompt produced which lines
 
-You read all of it in a fast local diff viewer, or **inline in your editor** through LSP (VS Code,
-JetBrains, Neovim).
+You read all of it in the Reviewal app (`reviewal open`), in a local diff viewer in your browser, or
+**inline in your editor** through LSP (VS Code, JetBrains, Neovim).
 
 Everything is stored as plain JSON lines inside your repo's `.git` directory. There is no server, no
 account and no telemetry. The only thing that can reach the network is a GitHub command you run
@@ -18,7 +18,7 @@ yourself, and it goes through your own `gh` CLI.
 ## Install
 
 ```sh
-npm install && npm run build && npm install -g .   # puts `reviewal` on PATH (Node >= 22.18)
+npm ci && npm run build && npm link   # puts `reviewal` on PATH (Node >= 22.18)
 ```
 
 ## Quick tour
@@ -41,6 +41,14 @@ reviewal --agent claude-code --session $SID --model opus blame record --prompt "
 git commit -am "rate limiting"           # the hook attaches the record to the commit
 reviewal blame src/limiter.ts
 ```
+
+### The app
+
+`reviewal open [<path>[:<line>]]` shows the current repository in the Reviewal app, at that file and
+line, or at the first walkthrough step when you name none. If the app is already running, the request
+goes to it. The command looks for the app in this checkout's `target/release` and `target/debug`, then
+in `/Applications`; set `REVIEWAL_IDE` to the binary's path to use another. `--dry-run` prints what
+it would start.
 
 ### Viewer
 
@@ -120,6 +128,7 @@ no update check and no other remote.
 
 Everything else makes **no outbound connection**:
 - `annotate`, `highlight`, `walkthrough`, `blame`, `notes export|import`, `hooks`, `mcp`, `lsp`
+- `open`: starts the app on this machine, or hands the request to the one that is running
 - `diff open`: the viewer binds `127.0.0.1` only
 
 | Data | Where it lives |
@@ -181,8 +190,17 @@ npm run dev -- annotate list   # run from source (Node strips types; no build st
 | `src/redact.ts` | secret redaction |
 | `src/workspace.ts` | operations layer |
 | `src/cli.ts`, `src/mcp.ts`, `src/lsp.ts`, `src/viewer/` | front-ends |
+| `src/open.ts` | starting the app |
 | `src/github.ts` | the only remote access |
 | `src/blame.ts`, `src/notes.ts` | git notes |
+| `scripts/gen-vectors.ts` | writes `test/vectors/core-v1.json`, which the Rust port in `crates/reviewal_core` is tested against |
+
+The Rust crate must give the same answers as this code. After a change to anchoring, redaction, the
+reducer or the schema, regenerate the vectors (`node scripts/gen-vectors.ts > test/vectors/core-v1.json`)
+and make the same change in the crate.
+
+The package also installs the command as `localdelta`, Reviewal's name until 2026-12-11, so
+post-commit hooks installed under that name keep working. `reviewal hooks install` replaces them.
 
 Runtime dependencies:
 - `@modelcontextprotocol/sdk`

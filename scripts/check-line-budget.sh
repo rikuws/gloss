@@ -8,13 +8,13 @@ Usage: scripts/check-line-budget.sh [--max-lines N] [--allowlist PATH]
 Checks Rust source files against a maximum line budget.
 
 Options:
-  --max-lines N     Maximum allowed lines per file. Defaults to 3000.
+  --max-lines N     Maximum allowed lines per file. Defaults to 1200.
   --allowlist PATH  Paths allowed to exceed the budget temporarily.
                     Defaults to scripts/line-budget-allowlist.txt.
 USAGE
 }
 
-max_lines=3000
+max_lines=1200
 allowlist_path="scripts/line-budget-allowlist.txt"
 
 while [[ $# -gt 0 ]]; do
