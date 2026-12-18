@@ -42,19 +42,6 @@ pub fn short_sha(sha: &str) -> &str {
     sha.get(..7).unwrap_or(sha)
 }
 
-/// The (host, owner/name) a git remote URL points at, for building web links. Understands
-/// `git@host:owner/name.git` and `scheme://[user@]host/owner/name[.git]`.
-pub fn remote_host_and_repo(remote: &str) -> Option<(&str, &str)> {
-    let remote = remote.trim().trim_end_matches(".git");
-    if let Some(rest) = remote.strip_prefix("git@") {
-        rest.split_once(':')
-    } else {
-        let rest = remote.split_once("://")?.1;
-        let rest = rest.rsplit_once('@').map_or(rest, |(_, r)| r);
-        rest.split_once('/')
-    }
-}
-
 fn command(root: &Path) -> Command {
     let mut c = Command::new("git");
     c.current_dir(root).env("GIT_OPTIONAL_LOCKS", "0");
