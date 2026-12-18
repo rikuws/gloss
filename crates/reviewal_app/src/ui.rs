@@ -3,7 +3,7 @@
 //! Type scale (information never goes below 12px, overlines excepted):
 //!   body 14 · byline 14 semibold · readout 12 mono muted · overline 11 mono caps · chip 12 mono
 
-use crate::theme::{blend, readable, theme, NON_TEXT_MIN, TEXT_MIN};
+use crate::theme::{blend, readable, theme, Theme, NON_TEXT_MIN, TEXT_MIN};
 use gpui::prelude::*;
 use gpui::{div, px, AnyView, App, Div, FontWeight, Hsla, SharedString, Stateful, Window};
 use reviewal_core::{Actor, ActorKind};
@@ -159,7 +159,7 @@ pub struct ButtonSpec {
     pub style: ButtonStyle,
     pub start: Option<Icon>,
     pub end: Option<Icon>,
-    pub key: Option<&'static str>,
+    pub key: Option<SharedString>,
     pub tooltip: Option<SharedString>,
 }
 
@@ -188,8 +188,8 @@ impl ButtonSpec {
         self.end = Some(icon);
         self
     }
-    pub fn key(mut self, key: &'static str) -> Self {
-        self.key = Some(key);
+    pub fn key(mut self, key: impl Into<SharedString>) -> Self {
+        self.key = Some(key.into());
         self
     }
     pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
@@ -301,6 +301,77 @@ impl Render for TooltipView {
                 .text_color(t.text)
                 .child(self.0.clone()),
         )
+    }
+}
+
+/// One row of a pop-up menu: what it does and, when a key does the same, that key.
+/// The caller adds what a click does.
+pub fn menu_item(
+    id: &'static str,
+    text: impl Into<SharedString>,
+    key: Option<String>,
+    cx: &App,
+) -> Stateful<Div> {
+    let hover = theme(cx).hover;
+    h_flex()
+        .id(id)
+        .h(px(26.))
+        .px(px(8.))
+        .gap(px(16.))
+        .rounded(px(4.))
+        .cursor_pointer()
+        .hover(move |d| d.bg(hover))
+        .child(small(text).text_size(px(13.)))
+        .child(div().flex_1())
+        .children(key.map(|k| readout(k, cx)))
+}
+
+/// The hairline between groups of menu items.
+pub fn menu_separator(t: &Theme) -> Div {
+    div().h(px(1.)).my(px(4.)).bg(t.border_variant)
+}
+
+/// A small on/off switch for a search option ("Aa", ".*"): a mono label, outlined when on.
+/// The caller adds what a click does.
+pub fn option_toggle(
+    id: &'static str,
+    text: &'static str,
+    hint: &'static str,
+    on: bool,
+    t: &Theme,
+) -> Stateful<Div> {
+    let (selected, hover) = (t.selected, t.hover);
+    div()
+        .id(id)
+        .h(px(24.))
+        .min_w(px(26.))
+        .px(px(5.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(if on {
+            readable(t.border_focused, t.editor, NON_TEXT_MIN)
+        } else {
+            gpui::transparent_black()
+        })
+        .when(on, |d| d.bg(selected))
+        .hover(move |d| d.bg(hover))
+        .cursor_pointer()
+        .font_family(t.mono_font.clone())
+        .text_size(px(12.))
+        .text_color(if on { t.text } else { t.muted })
+        .child(text)
+        .tooltip(move |_, cx| tooltip(hint, cx))
+}
+
+/// A key with this platform's command modifier, as menus and buttons show it: ⌘C or Ctrl-C.
+pub fn key_label(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("⌘{key}")
+    } else {
+        format!("Ctrl-{key}")
     }
 }
 

@@ -65,7 +65,7 @@ impl PathFilter {
         for term in text.split(',').map(str::trim).filter(|t| !t.is_empty()) {
             match term.strip_prefix('!') {
                 Some(term) if !term.trim().is_empty() => {
-                    filter.exclude.push(term.trim().to_lowercase())
+                    filter.exclude.push(term.trim().to_lowercase());
                 }
                 Some(_) => {}
                 None => filter.include.push(term.to_lowercase()),
@@ -194,7 +194,7 @@ fn excerpts(text: &str, pattern: &regex::Regex, limit: usize) -> (Vec<Excerpt>, 
         }
         end = end.max(to);
     }
-    for (ix, matches) in found.iter() {
+    for (ix, matches) in &found {
         let excerpt = out
             .iter_mut()
             .rfind(|e| e.first_line as usize - 1 <= *ix)

@@ -140,8 +140,7 @@ impl FileView {
         find.invalid = found.is_err();
         find.matches = found.unwrap_or_default();
         find.active = line
-            .map(|line| find.matches.partition_point(|(l, _)| *l < line))
-            .unwrap_or(0)
+            .map_or(0, |line| find.matches.partition_point(|(l, _)| *l < line))
             .min(find.matches.len().saturating_sub(1));
     }
 
@@ -193,37 +192,16 @@ impl FileView {
                       on: bool,
                       flip: fn(&mut FindOptions),
                       cx: &mut Context<Self>| {
-            div()
-                .id(id)
-                .h(px(24.))
-                .min_w(px(26.))
-                .px(px(5.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(4.))
-                .border_1()
-                .border_color(if on {
-                    readable(t.border_focused, t.editor, NON_TEXT_MIN)
-                } else {
-                    gpui::transparent_black()
-                })
-                .when(on, |d| d.bg(t.selected))
-                .hover(|d| d.bg(t.hover))
-                .cursor_pointer()
-                .font_family(t.mono_font.clone())
-                .text_size(px(12.))
-                .text_color(if on { t.text } else { t.muted })
-                .child(text)
-                .tooltip(move |_, cx| tooltip(hint, cx))
-                .on_click(cx.listener(move |this, _, window, cx| {
+            crate::ui::option_toggle(id, text, hint, on, t).on_click(cx.listener(
+                move |this, _, window, cx| {
                     if let Some(find) = this.find.as_mut() {
                         flip(&mut find.options);
                         // Typing carries on in the field after a click on a toggle.
                         window.focus(&find.input.focus_handle(cx));
                     }
                     this.update_find(cx);
-                }))
+                },
+            ))
         };
         let toggles = h_flex()
             .gap(px(2.))

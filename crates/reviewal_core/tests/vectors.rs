@@ -138,10 +138,7 @@ fn anchors_resolve_identically() {
             c.anchor.start_line, c.anchor.end_line
         );
         *by_method
-            .entry(
-                got.map(|r| format!("{:?}", r.method))
-                    .unwrap_or("orphan".into()),
-            )
+            .entry(got.map_or("orphan".into(), |r| format!("{:?}", r.method)))
             .or_insert(0) += 1;
     }
     // The fixture must keep exercising every branch.

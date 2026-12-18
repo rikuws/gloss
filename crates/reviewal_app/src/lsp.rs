@@ -12,7 +12,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 pub mod types;
 
@@ -82,8 +82,14 @@ fn answer(method: &str, params: &Value) -> Value {
     }
 }
 
+/// Lock `mutex` even if a thread panicked while holding it: what it guards (a pipe, a map of
+/// waiting requests) is still usable, and a language server must not take the window down.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn send(stdin: &Mutex<ChildStdin>, message: &Value) -> std::io::Result<()> {
-    let mut stdin = stdin.lock().unwrap_or_else(|e| e.into_inner());
+    let mut stdin = lock(stdin);
     stdin.write_all(&frame(message))?;
     stdin.flush()
 }
@@ -115,10 +121,7 @@ impl Server {
                 let mut reader = BufReader::new(stdout);
                 Self::read_loop(&mut reader, &reader_pending, &reader_stdin, &notify);
                 // Nobody will answer what is still waiting.
-                reader_pending
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clear();
+                lock(&reader_pending).clear();
             })?;
         let server = Server {
             stdin,
@@ -160,12 +163,7 @@ impl Server {
                 }
                 // An answer to one of our requests.
                 (None, Some(id)) => {
-                    let waiting = id.as_i64().and_then(|id| {
-                        pending
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .remove(&id)
-                    });
+                    let waiting = id.as_i64().and_then(|id| lock(pending).remove(&id));
                     if let Some(waiting) = waiting {
                         let result = match message.get("error") {
                             Some(error) => Err(error["message"]
@@ -186,17 +184,11 @@ impl Server {
     pub fn request(&self, method: &str, params: Value) -> oneshot::Receiver<Result<Value, String>> {
         let (tx, rx) = oneshot::channel();
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        self.pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id, tx);
+        lock(&self.pending).insert(id, tx);
         let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         if send(&self.stdin, &message).is_err() {
             // Dropping the sender tells the caller there will be no answer.
-            self.pending
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&id);
+            lock(&self.pending).remove(&id);
         }
         rx
     }
@@ -211,7 +203,7 @@ impl Drop for Server {
     fn drop(&mut self) {
         // Say goodbye, then make sure: a server must not outlive the window it served.
         self.notify("exit", Value::Null);
-        let mut child = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        let mut child = lock(&self.child);
         child.kill().ok();
         child.wait().ok();
     }

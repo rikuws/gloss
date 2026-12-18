@@ -198,7 +198,7 @@ pub fn blame_contents(root: &Path, store_dir: &Path, path: &str, contents: &str)
     let lines = split_lines(contents);
     let pending = pending_records(store_dir);
     let mut notes: HashMap<String, Vec<BlameRecord>> = HashMap::new();
-    for b in result.iter_mut() {
+    for b in &mut result {
         if let Some(commit) = &b.commit {
             let recs = notes
                 .entry(commit.clone())

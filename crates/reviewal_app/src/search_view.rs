@@ -7,8 +7,8 @@ use crate::markdown::code_line_marked;
 use crate::project_search::{self, FileResult, PathFilter};
 use crate::review::RepoReview;
 use crate::syntax::{self, LineColors};
-use crate::theme::{readable, theme, NON_TEXT_MIN};
-use crate::ui::{h_flex, icon, readout, small, tooltip, v_flex, Icon};
+use crate::theme::theme;
+use crate::ui::{h_flex, icon, option_toggle, readout, small, v_flex, Icon};
 use gpui::prelude::*;
 use gpui::{
     div, px, uniform_list, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
@@ -211,35 +211,14 @@ impl SearchView {
                       on: bool,
                       flip: fn(&mut FindOptions),
                       cx: &mut Context<Self>| {
-            div()
-                .id(id)
-                .h(px(24.))
-                .min_w(px(26.))
-                .px(px(5.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(4.))
-                .border_1()
-                .border_color(if on {
-                    readable(t.border_focused, t.editor, NON_TEXT_MIN)
-                } else {
-                    gpui::transparent_black()
-                })
-                .when(on, |d| d.bg(t.selected))
-                .hover(|d| d.bg(t.hover))
-                .cursor_pointer()
-                .font_family(t.mono_font.clone())
-                .text_size(px(12.))
-                .text_color(if on { t.text } else { t.muted })
-                .child(text)
-                .tooltip(move |_, cx| tooltip(hint, cx))
-                .on_click(cx.listener(move |this, _, window, cx| {
+            option_toggle(id, text, hint, on, &t).on_click(cx.listener(
+                move |this, _, window, cx| {
                     flip(&mut this.options);
                     // Typing carries on in the field after a click on a toggle.
                     window.focus(&this.query.focus_handle(cx));
                     this.search(Duration::ZERO, cx);
-                }))
+                },
+            ))
         };
         h_flex()
             .flex_none()
@@ -366,7 +345,7 @@ impl SearchView {
                                     cx.emit(SearchEvent::Open {
                                         path: path.clone(),
                                         line,
-                                    })
+                                    });
                                 }),
                             )
                             .into_any_element()

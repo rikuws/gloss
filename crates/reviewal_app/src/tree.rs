@@ -28,6 +28,11 @@ struct Node {
     files: Vec<String>,
 }
 
+/// The last component of a repo-relative path (unix separators).
+pub fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
 /// Every folder that leads to one of `paths`.
 pub fn parents<'a>(paths: impl IntoIterator<Item = &'a str>) -> HashSet<String> {
     let mut out = HashSet::new();
@@ -62,23 +67,27 @@ pub fn build_rows(
             }
         }
     }
-    let dirty = parents(changed.keys().chain(notes.keys()).map(String::as_str));
+    let marks = Marks {
+        expanded,
+        changed,
+        notes,
+        dirty: &parents(changed.keys().chain(notes.keys()).map(String::as_str)),
+    };
     let mut rows = Vec::new();
-    walk(&root, "", 0, expanded, changed, notes, &dirty, &mut rows);
+    walk(&root, "", 0, &marks, &mut rows);
     rows
 }
 
-#[allow(clippy::too_many_arguments)]
-fn walk(
-    node: &Node,
-    prefix: &str,
-    depth: usize,
-    expanded: &HashSet<String>,
-    changed: &HashMap<String, (char, u32, u32)>,
-    notes: &HashMap<String, usize>,
-    dirty: &HashSet<String>,
-    rows: &mut Vec<TreeRow>,
-) {
+/// What a row shows besides its name, looked up by path.
+struct Marks<'a> {
+    expanded: &'a HashSet<String>,
+    changed: &'a HashMap<String, (char, u32, u32)>,
+    notes: &'a HashMap<String, usize>,
+    /// Folders with a changed or annotated file somewhere inside.
+    dirty: &'a HashSet<String>,
+}
+
+fn walk(node: &Node, prefix: &str, depth: usize, marks: &Marks, rows: &mut Vec<TreeRow>) {
     let join = |name: &str| {
         if prefix.is_empty() {
             name.to_string()
@@ -90,7 +99,7 @@ fn walk(
     dirs.sort_by_key(|(name, _)| name.to_lowercase());
     for (name, child) in dirs {
         let path = join(name);
-        let is_expanded = expanded.contains(&path);
+        let is_expanded = marks.expanded.contains(&path);
         rows.push(TreeRow {
             name: name.clone(),
             depth,
@@ -98,22 +107,13 @@ fn walk(
             expanded: is_expanded,
             status: None,
             notes: 0,
-            dirty: dirty.contains(&path),
+            dirty: marks.dirty.contains(&path),
             added: 0,
             removed: 0,
             path: path.clone(),
         });
         if is_expanded {
-            walk(
-                child,
-                &path,
-                depth + 1,
-                expanded,
-                changed,
-                notes,
-                dirty,
-                rows,
-            );
+            walk(child, &path, depth + 1, marks, rows);
         }
     }
     let mut files: Vec<&String> = node.files.iter().collect();
@@ -121,17 +121,17 @@ fn walk(
     files.dedup();
     for name in files {
         let path = join(name);
-        let change = changed.get(&path);
+        let change = marks.changed.get(&path);
         rows.push(TreeRow {
             name: name.clone(),
             depth,
             is_dir: false,
             expanded: false,
             status: change.map(|c| c.0),
-            notes: notes.get(&path).copied().unwrap_or(0),
+            notes: marks.notes.get(&path).copied().unwrap_or(0),
             dirty: false,
-            added: change.map(|c| c.1).unwrap_or(0),
-            removed: change.map(|c| c.2).unwrap_or(0),
+            added: change.map_or(0, |c| c.1),
+            removed: change.map_or(0, |c| c.2),
             path,
         });
     }

@@ -15,8 +15,8 @@ use crate::settings::settings;
 use crate::syntax::{self, LineColors};
 use crate::theme::{blend, readable, theme, Theme, NON_TEXT_MIN, TEXT_MIN};
 use crate::ui::{
-    avatar, button, chip, h_flex, icon, icon_button, keep_last_word, label, readout, small,
-    tooltip, v_flex, ButtonStyle, Icon,
+    avatar, button, chip, h_flex, icon, icon_button, keep_last_word, key_label, label, menu_item,
+    menu_separator, readout, small, tooltip, v_flex, ButtonStyle, Icon,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -37,11 +37,17 @@ mod asking;
 pub(crate) mod blame;
 mod cards;
 mod code;
+mod doc;
 pub(crate) mod find;
+mod lines;
 mod menu;
+mod rows;
 mod scrollbar;
 mod selection;
 mod word_diff;
+
+pub(crate) use doc::expand_tabs;
+use doc::{file_stamp, load, Doc, FileStamp};
 
 use find::FindBar;
 use selection::{Pos, Selection};
@@ -104,26 +110,6 @@ pub enum FileViewEvent {
     Notice(String),
     /// The symbols around the cursor may have changed.
     TrailChanged,
-}
-
-/// The file as loaded: its lines, their colours and its diff against the review base.
-struct Doc {
-    /// Exact text on disk (anchors resolve against this).
-    text: String,
-    /// Lines for display, tabs expanded.
-    lines: Vec<String>,
-    colors: Vec<LineColors>,
-    added: Vec<bool>,
-    hunks: Vec<Hunk>,
-    /// Colours of the base version's lines (0-based old line numbers), for removed lines.
-    base_colors: Vec<LineColors>,
-    /// Characters in the longest line shown (current or removed), for sideways scrolling.
-    widest: usize,
-    /// Word-level changes of small one-for-one hunks: per hunk, per removed line.
-    word_removed: Vec<word_diff::LineMarks>,
-    /// The same for the lines that replaced them, by 0-based line.
-    word_added: HashMap<usize, Vec<std::ops::Range<usize>>>,
-    exists: bool,
 }
 
 /// Where a key moves the cursor.
@@ -283,25 +269,6 @@ impl Focusable for FileView {
     }
 }
 
-pub(crate) fn expand_tabs(line: &str) -> String {
-    if !line.contains('\t') {
-        return line.to_string();
-    }
-    let mut out = String::with_capacity(line.len() + 8);
-    let mut column = 0usize;
-    for ch in line.chars() {
-        if ch == '\t' {
-            let width = TAB_WIDTH - column % TAB_WIDTH;
-            out.extend(std::iter::repeat_n(' ', width));
-            column += width;
-        } else {
-            out.push(ch);
-            column += 1;
-        }
-    }
-    out
-}
-
 /// A handler that moves the cursor (or, with `extend`, the selection's end) on action `A`.
 fn moves<A: gpui::Action>(
     motion: Motion,
@@ -341,100 +308,6 @@ fn elapsed_label(secs: u64) -> String {
     }
 }
 
-/// A file's (modified time, size): changes whenever the file is rewritten.
-type FileStamp = Option<(Option<SystemTime>, u64)>;
-
-fn file_stamp(path: &std::path::Path) -> FileStamp {
-    let meta = std::fs::metadata(path).ok()?;
-    Some((meta.modified().ok(), meta.len()))
-}
-
-fn load(root: std::path::PathBuf, path: String, against: String, dark: bool) -> Doc {
-    let on_disk = std::fs::read(root.join(&path)).ok();
-    let exists = on_disk.is_some();
-    let text = on_disk
-        .map(|bytes| String::from_utf8_lossy(&bytes).to_string())
-        .unwrap_or_default();
-    // A file outside the folder (a library a definition led to) has nothing to compare with.
-    let outside = std::path::Path::new(&path).is_absolute();
-    let base = (!outside)
-        .then(|| git::show(&root, &against, &path))
-        .flatten();
-    let hunks = if base.is_some() {
-        git::file_hunks(&root, &against, &path)
-    } else {
-        Vec::new()
-    };
-    let mut lines: Vec<String> = text
-        .split('\n')
-        .map(|l| expand_tabs(l.trim_end_matches('\r')))
-        .collect();
-    if text.ends_with('\n') || text.is_empty() {
-        lines.pop(); // no phantom line after the final newline
-    }
-    let mut added = vec![base.is_none() && exists && !outside; lines.len()];
-    for h in &hunks {
-        for n in h.new_start..h.new_start + h.new_count {
-            if let Some(flag) = (n as usize).checked_sub(1).and_then(|ix| added.get_mut(ix)) {
-                *flag = true;
-            }
-        }
-    }
-    let colors = syntax::highlight(&path, &lines.join("\n"), dark);
-    let base_colors = match &base {
-        Some(base) if hunks.iter().any(|h| !h.removed.is_empty()) => {
-            let base_lines: Vec<String> = base
-                .split('\n')
-                .map(|l| expand_tabs(l.trim_end_matches('\r')))
-                .collect();
-            syntax::highlight(&path, &base_lines.join("\n"), dark)
-        }
-        _ => Vec::new(),
-    };
-    let widest = lines
-        .iter()
-        .map(|l| l.chars().count())
-        .chain(
-            hunks
-                .iter()
-                .flat_map(|h| h.removed.iter().map(|l| expand_tabs(l).chars().count())),
-        )
-        .max()
-        .unwrap_or(0);
-    let mut word_removed = vec![Vec::new(); hunks.len()];
-    let mut word_added = HashMap::new();
-    for (ix, h) in hunks.iter().enumerate() {
-        let old: Vec<String> = h.removed.iter().map(|l| expand_tabs(l)).collect();
-        let Some(first) = (h.new_start as usize).checked_sub(1) else {
-            continue;
-        };
-        let Some(new) = lines.get(first..first + h.new_count as usize) else {
-            continue;
-        };
-        if let Some((removed, added)) = word_diff::hunk_marks(&old, new) {
-            word_removed[ix] = removed;
-            word_added.extend(
-                added
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, marks)| (first + i, marks)),
-            );
-        }
-    }
-    Doc {
-        text,
-        lines,
-        colors,
-        added,
-        hunks,
-        base_colors,
-        widest,
-        word_removed,
-        word_added,
-        exists,
-    }
-}
-
 impl FileView {
     pub fn new(review: Entity<RepoReview>, path: String, cx: &mut Context<Self>) -> Self {
         let subscription = cx.observe(&review, |this: &mut Self, _, cx| {
@@ -460,28 +333,7 @@ impl FileView {
                 .ok();
         })
         .detach();
-        // Files change under a review (the agent is still working): look once a second, off the
-        // main thread.
-        let watch = cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_secs(1)).await;
-            let Ok(file) = this.update(cx, |this, cx| this.review.read(cx).root.join(&this.path))
-            else {
-                break;
-            };
-            let stamp = cx
-                .background_executor()
-                .spawn(async move { file_stamp(&file) })
-                .await;
-            let updated = this.update(cx, |this, cx| {
-                if this.stamp != stamp {
-                    this.stamp = stamp;
-                    this.ensure_loaded(cx);
-                }
-            });
-            if updated.is_err() {
-                break;
-            }
-        });
+        let watch = Self::watch_file(cx);
         let stamp = file_stamp(&review.read(cx).root.join(&path));
         let intel = review.read(cx).intel.clone();
         let intel_events = Self::watch_intel(&intel, cx);
@@ -540,6 +392,31 @@ impl FileView {
         });
         this.ensure_loaded(cx);
         this
+    }
+
+    /// Files change under a review (the agent is still working): look once a second, off the
+    /// main thread, and reload when the file was rewritten.
+    fn watch_file(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let Ok(file) = this.update(cx, |this, cx| this.review.read(cx).root.join(&this.path))
+            else {
+                break;
+            };
+            let stamp = cx
+                .background_executor()
+                .spawn(async move { file_stamp(&file) })
+                .await;
+            let updated = this.update(cx, |this, cx| {
+                if this.stamp != stamp {
+                    this.stamp = stamp;
+                    this.ensure_loaded(cx);
+                }
+            });
+            if updated.is_err() {
+                break;
+            }
+        })
     }
 
     /// (Re)load the file when it, the review base or the theme changed.
@@ -678,248 +555,12 @@ impl FileView {
     }
 
     fn line_count(&self) -> u32 {
-        self.doc.as_ref().map(|d| d.lines.len() as u32).unwrap_or(0)
+        self.doc.as_ref().map_or(0, |d| d.lines.len() as u32)
     }
 
     fn gutter_width(&self) -> f32 {
         let digits = self.line_count().max(1).to_string().len().max(3) as f32;
         3. + 12. + digits * self.metrics.0 * CHAR_WIDTH_EM + 14.
-    }
-
-    // ------------------------------------------------------------------ model → rows
-
-    /// Rebuild cards, ribbons and rows from the review and the loaded file.
-    fn refresh(&mut self, cx: &mut Context<Self>) {
-        let Some(doc) = &self.doc else { return };
-        let review = self.review.read(cx);
-        let state = review.state.clone();
-        let prepared = PreparedText::new(&doc.text);
-        let path = &self.path;
-
-        let mut cards: Vec<Card> = Vec::new();
-        let mut note_ribbons: Vec<(usize, u32, u32)> = Vec::new();
-        let mut marker = None;
-
-        for a in state.annotations.iter().filter(|a| {
-            (a.status == Status::Open || review.recently_resolved.contains(&a.id))
-                && a.anchor.path == *path
-                && a.anchor.side == reviewal_core::anchor::Side::New
-        }) {
-            let Some(at) = resolve_anchor(&a.anchor, &prepared) else {
-                continue;
-            };
-            let (author, model) = byline(&a.actor);
-            let resolved = a.status != Status::Open;
-            if !resolved {
-                note_ribbons.push((color_slot(&a.actor), at.start_line, at.end_line));
-            }
-            let run = review.asks.get(&a.id).map(|r| RunView {
-                agent: r.agent.clone(),
-                elapsed: r.started.elapsed().as_secs(),
-                output: r.output.clone(),
-                error: r.error.clone(),
-            });
-            cards.push(Card {
-                id: a.id.clone(),
-                actor: a.actor.clone(),
-                author,
-                model,
-                slot: color_slot(&a.actor),
-                body: a.body.clone(),
-                created_at: a.created_at.clone(),
-                severity: Some(a.severity),
-                step: None,
-                replies: a
-                    .replies
-                    .iter()
-                    .enumerate()
-                    .map(|(i, r)| {
-                        let key = format!("{}:{i}", a.id);
-                        let lines = r.body.lines().count();
-                        let long = (lines > LONG_REPLY_LINES)
-                            .then(|| (self.expanded_replies.contains(&key), lines));
-                        let text = match long {
-                            Some((false, _)) => lead(&r.body),
-                            _ => r.body.clone(),
-                        };
-                        ReplyView {
-                            actor: r.actor.clone(),
-                            text,
-                            key,
-                            long,
-                        }
-                    })
-                    .collect(),
-                end_line: at.end_line,
-                is_current: false,
-                resolved,
-                seed: AskSeed {
-                    path: path.clone(),
-                    start_line: at.start_line,
-                    end_line: at.end_line,
-                    step: None,
-                },
-                thread: Some(a.id.clone()),
-                run,
-            });
-        }
-        if let Some(w) = review.walkthrough() {
-            let total = w.steps.len();
-            for (i, s) in w.steps.iter().enumerate() {
-                if s.anchor.path != *path {
-                    continue;
-                }
-                let Some(at) = resolve_anchor(&s.anchor, &prepared) else {
-                    continue;
-                };
-                let step = StepRef {
-                    walkthrough_id: w.id.clone(),
-                    index: i,
-                };
-                let is_current = review.current_step.as_ref() == Some(&step);
-                let title = s.body.lines().next().unwrap_or("").to_string();
-                if is_current {
-                    marker = Some(Marker {
-                        line: at.start_line,
-                        n: i + 1,
-                        total,
-                        title: title.trim_end_matches('.').to_string(),
-                        slot: color_slot(&s.actor),
-                    });
-                }
-                let (author, model) = byline(&s.actor);
-                note_ribbons.push((color_slot(&s.actor), at.start_line, at.end_line));
-                cards.push(Card {
-                    id: s.id.clone(),
-                    actor: s.actor.clone(),
-                    author,
-                    model,
-                    slot: color_slot(&s.actor),
-                    body: s.body.clone(),
-                    created_at: w.created_at.clone(),
-                    severity: None,
-                    step: Some((step, total)),
-                    replies: Vec::new(),
-                    end_line: at.end_line,
-                    is_current,
-                    resolved: false,
-                    seed: AskSeed {
-                        path: path.clone(),
-                        start_line: at.start_line,
-                        end_line: at.end_line,
-                        step: Some(title),
-                    },
-                    thread: None,
-                    run: None,
-                });
-            }
-        }
-        // Steps before notes when both end on the same line.
-        cards.sort_by_key(|c| (c.end_line, c.step.is_none()));
-
-        // Ribbons per author colour: real agent blame when known, else the ranges notes cover.
-        let mut ribbons: Vec<Option<usize>> = vec![None; doc.lines.len()];
-        if self.blame.iter().any(|a| a.is_some()) {
-            for (ix, attribution) in self.blame.iter().enumerate() {
-                if let (Some(a), Some(slot)) = (attribution, ribbons.get_mut(ix)) {
-                    *slot = Some(color_slot(&Actor {
-                        kind: ActorKind::Agent,
-                        name: a.agent.clone(),
-                        session: None,
-                        model: None,
-                    }));
-                }
-            }
-        } else {
-            for (slot, start, end) in note_ribbons {
-                for line in start..=end {
-                    if let Some(r) = (line as usize)
-                        .checked_sub(1)
-                        .and_then(|ix| ribbons.get_mut(ix))
-                    {
-                        *r = Some(slot);
-                    }
-                }
-            }
-        }
-
-        // A composer whose card is gone (the note was resolved elsewhere, or no longer
-        // anchors) keeps its draft: it moves under the lines it was about.
-        if let Some(composer) = self.composer.as_mut() {
-            let hosted = composer
-                .host_card
-                .as_ref()
-                .is_none_or(|host| cards.iter().any(|card| card.id == *host && !card.resolved));
-            if !hosted {
-                composer.host_card = None;
-            }
-        }
-        // Rows: the file top to bottom, removed lines in place, cards under their last line.
-        let own_composer = self
-            .composer
-            .as_ref()
-            .filter(|c| c.host_card.is_none())
-            // If the file shrank under an open composer, it stays reachable under the last line.
-            .map(|c| c.seed.end_line.clamp(1, (doc.lines.len() as u32).max(1)));
-        let mut removed_after: HashMap<u32, Vec<usize>> = HashMap::new();
-        for (ix, h) in doc.hunks.iter().enumerate() {
-            if h.removed.is_empty() {
-                continue;
-            }
-            // Removed lines sit above what replaced them, or after the line they followed.
-            let after = if h.new_count == 0 {
-                h.new_start
-            } else {
-                h.new_start.saturating_sub(1)
-            };
-            removed_after.entry(after).or_default().push(ix);
-        }
-        let mut rows: Vec<Row> = Vec::with_capacity(doc.lines.len() + cards.len() + 8);
-        let mut card_ix = 0usize;
-        let push_removed = |after: u32, rows: &mut Vec<Row>| {
-            for hunk in removed_after.get(&after).into_iter().flatten() {
-                rows.extend((0..doc.hunks[*hunk].removed.len()).map(|i| Row::Removed(*hunk, i)));
-            }
-        };
-        push_removed(0, &mut rows);
-        for line in 1..=doc.lines.len() as u32 {
-            if marker.as_ref().is_some_and(|m| m.line == line) {
-                rows.push(Row::Marker);
-            }
-            rows.push(Row::Line(line));
-            while cards.get(card_ix).is_some_and(|c| c.end_line <= line) {
-                rows.push(Row::Card(card_ix));
-                card_ix += 1;
-            }
-            if own_composer == Some(line) {
-                rows.push(Row::Composer);
-            }
-            push_removed(line, &mut rows);
-        }
-        rows.extend((card_ix..cards.len()).map(Row::Card));
-        if own_composer.is_some() && doc.lines.is_empty() {
-            rows.push(Row::Composer); // the file is empty now: keep the draft reachable
-        }
-
-        self.cards = cards;
-        self.marker = marker;
-        self.ribbons = ribbons;
-        if rows == self.rows {
-            // Same structure: only cards can have changed size (a streamed answer, a reply).
-            for (ix, row) in rows.iter().enumerate() {
-                if matches!(row, Row::Card(_) | Row::Composer) {
-                    self.list.splice(ix..ix + 1, 1);
-                }
-            }
-        } else {
-            let top = self.list.logical_scroll_top();
-            self.list.reset(rows.len());
-            if top.item_ix < rows.len() {
-                self.list.scroll_to(top);
-            }
-            self.rows = rows;
-        }
-        self.schedule_blame(cx);
     }
 
     // ------------------------------------------------------------------ cursor and selection
@@ -1071,340 +712,6 @@ impl FileView {
             }
         }
     }
-
-    // ------------------------------------------------------------------ rendering
-
-    fn render_row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let t = theme(cx).clone();
-        match self.rows.get(ix).cloned() {
-            Some(Row::Line(n)) => self.render_line(n, &t, cx),
-            Some(Row::Removed(hunk, i)) => self.render_removed(hunk, i, &t),
-            Some(Row::Marker) => self.render_marker(&t, cx),
-            Some(Row::Card(card)) => self.render_card(card, &t, window, cx),
-            Some(Row::Composer) => self.render_composer_block(&t, window, cx),
-            None => div().into_any_element(),
-        }
-    }
-
-    /// A row of code: one line high, or as tall as its wrapped text.
-    fn code_row(&self, t: &Theme) -> gpui::Div {
-        let row = div()
-            .flex()
-            .flex_row()
-            .w_full()
-            .font_family(t.mono_font.clone())
-            .text_size(px(t.code_size))
-            .line_height(px(t.code_line_height));
-        if self.metrics.2 {
-            row.min_h(px(t.code_line_height))
-        } else {
-            row.items_center().h(px(t.code_line_height))
-        }
-    }
-
-    /// The code beside the gutter. Unwrapped, it is clipped to the view and shifted by the
-    /// sideways scroll; `after` (the blame hint) follows the text. Wrapped, it takes the width
-    /// there is.
-    fn code_cell(
-        &self,
-        text: gpui::StyledText,
-        after: Option<gpui::Div>,
-        over: Option<AnyElement>,
-    ) -> gpui::Div {
-        if self.metrics.2 {
-            return div()
-                .relative()
-                .flex_1()
-                .min_w_0()
-                .pl(px(10.))
-                .child(text)
-                .children(after)
-                .children(over);
-        }
-        div()
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .overflow_hidden()
-            .child(
-                h_flex()
-                    .h_full()
-                    .flex_none()
-                    .ml(px(-self.scroll_x))
-                    .child(
-                        div()
-                            .pl(px(10.))
-                            .flex_none()
-                            .whitespace_nowrap()
-                            .child(text),
-                    )
-                    .children(after),
-            )
-            .children(over)
-    }
-
-    /// The furthest the code can scroll sideways: the widest line just fits, with a margin.
-    fn max_scroll_x(&self) -> f32 {
-        let Some(doc) = &self.doc else { return 0. };
-        let content = doc.widest as f32 * self.metrics.0 * CHAR_WIDTH_EM + 10. + 48.;
-        let room = f32::from(self.list.viewport_bounds().size.width) - self.gutter_width();
-        (content - room).max(0.)
-    }
-
-    /// A sideways wheel or trackpad movement (or Shift with the wheel) scrolls long lines.
-    /// Returns whether the event was a sideways scroll (and so must not also scroll the list).
-    fn scroll_sideways(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) -> bool {
-        if self.metrics.2 {
-            return false;
-        }
-        let delta = event.delta.pixel_delta(px(self.metrics.1));
-        let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
-        let dx = if event.modifiers.shift && dx == 0. {
-            dy
-        } else {
-            dx
-        };
-        let sideways = event.modifiers.shift || dx.abs() > dy.abs();
-        if dx == 0. || !sideways {
-            return false;
-        }
-        let x = (self.scroll_x - dx).clamp(0., self.max_scroll_x());
-        if x != self.scroll_x {
-            self.scroll_x = x;
-            cx.notify();
-        }
-        true
-    }
-
-    fn gutter(
-        &self,
-        number: Option<u32>,
-        ribbon: Option<gpui::Hsla>,
-        bar: Option<gpui::Hsla>,
-        active: bool,
-        t: &Theme,
-    ) -> gpui::Div {
-        let clear = gpui::transparent_black();
-        // Stretched to the row, so the ribbon and the diff bar run the full height of a
-        // wrapped line while its number stays on the first line.
-        div()
-            .flex()
-            .flex_row()
-            .h_full()
-            .flex_none()
-            .w(px(self.gutter_width()))
-            .child(div().w(px(3.)).flex_none().bg(ribbon.unwrap_or(clear)))
-            .child(
-                div()
-                    .flex_1()
-                    .pr(px(10.))
-                    .flex()
-                    .justify_end()
-                    .text_color(if active {
-                        t.active_line_number
-                    } else {
-                        t.line_number
-                    })
-                    .children(number.map(|n| n.to_string())),
-            )
-            .child(div().w(px(2.)).flex_none().bg(bar.unwrap_or(clear)))
-    }
-
-    fn render_line(&mut self, n: u32, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let Some(doc) = &self.doc else {
-            return div().into_any_element();
-        };
-        let ix = (n as usize).saturating_sub(1);
-        let text = doc.lines.get(ix).map(String::as_str).unwrap_or("");
-        let empty = LineColors::new();
-        let colors = doc.colors.get(ix).unwrap_or(&empty);
-        let added = doc.added.get(ix).copied().unwrap_or(false);
-        let is_cursor = self.cursor_line() == Some(n);
-        let caret = self
-            .selection
-            .filter(|s| is_cursor && self.focused && s.head.col <= text.len())
-            .map(|s| s.head.col);
-        let selected = self.selection.and_then(|s| s.on_line(n, text.len()));
-        // Never hide the diff: the current line's tint gives way to the added tint, and the
-        // selection is laid under the characters it covers.
-        let bg = if added {
-            blend(t.added.opacity(0.13), t.editor)
-        } else if is_cursor && self.selection.is_some_and(|s| s.is_empty()) {
-            t.active_line
-        } else {
-            t.editor
-        };
-        let selection_color = t.players[0].opacity(0.28);
-        let ribbon = self
-            .ribbons
-            .get(ix)
-            .copied()
-            .flatten()
-            .map(|slot| t.player(slot));
-        let found = self
-            .find
-            .as_ref()
-            .map(|f| f.marks_on(n, t.signal))
-            .unwrap_or_default();
-        let changed = doc
-            .word_added
-            .get(&ix)
-            .into_iter()
-            .flatten()
-            .map(|r| (r.clone(), t.added.opacity(0.32)))
-            .collect();
-        let chosen = selected
-            .iter()
-            .filter(|(range, _)| !range.is_empty())
-            .map(|(range, _)| (range.clone(), selection_color))
-            .collect();
-        let marks = word_diff::overlay(word_diff::overlay(changed, chosen), found);
-        // A selection that runs on past the line's end shows it took the line break too.
-        let line_break = selected.is_some_and(|(_, onward)| onward).then(|| {
-            div()
-                .flex_none()
-                .w(px(t.code_size * 0.5))
-                .h_full()
-                .bg(selection_color)
-        });
-        // Who wrote the cursor line, as a quiet hint after the code.
-        let blame = is_cursor
-            .then(|| self.render_blame_hint(n, t, cx))
-            .flatten();
-        let styled = code_line_marked(text, colors, &marks, &self.problem_marks(ix, t), t);
-        // The laid-out text answers "which character is under the pointer" and "where does
-        // the cursor go", whatever the font, the sideways scroll or the wrapping.
-        let layout = styled.layout().clone();
-        let caret = caret.map(|col| {
-            let (layout, color, height) = (layout.clone(), t.players[0], t.code_line_height);
-            canvas(
-                |_, _, _| (),
-                move |_, _, window, _| {
-                    if let Some(at) = layout.position_for_index(col) {
-                        let size = gpui::size(px(2.), px(height));
-                        window.paint_quad(gpui::fill(gpui::Bounds::new(at, size), color));
-                    }
-                },
-            )
-            .absolute()
-            .size_full()
-            .into_any_element()
-        });
-        let after = match (line_break, blame) {
-            // Wrapped, the hint sits on a line of its own and the break is not drawn.
-            (_, blame) if self.metrics.2 => blame.map(|hint| h_flex().child(hint)),
-            (None, None) => None,
-            (line_break, blame) => Some(
-                h_flex()
-                    .h_full()
-                    .flex_none()
-                    .children(line_break)
-                    .children(blame),
-            ),
-        };
-        let (down, moved, menu) = (layout.clone(), layout.clone(), layout);
-        self.code_row(t)
-            .id(("line", n as usize))
-            .bg(bg)
-            .child(self.gutter(Some(n), ribbon, added.then_some(t.added), is_cursor, t))
-            .child(self.code_cell(styled, after, caret))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    let pos = this.position_at(n, &down, event.position);
-                    this.line_mouse_down(pos, event, window, cx)
-                }),
-            )
-            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                if this.dragging {
-                    let pos = this.position_at(n, &moved, event.position);
-                    this.line_mouse_move(pos, event, cx)
-                } else if event.pressed_button.is_none() {
-                    let over = moved.index_for_position(event.position).ok();
-                    this.pointer_over_code(n, over, event.position, cx);
-                }
-            }))
-            .on_hover(cx.listener(|this, over: &bool, _, cx| {
-                if !*over {
-                    this.resting = None;
-                    this.leave_hover(cx);
-                }
-            }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    window.focus(&this.focus);
-                    // Right-clicking outside the selection moves the cursor there first.
-                    if !this.selected_lines().is_some_and(|(a, b)| a <= n && n <= b) {
-                        let pos = this.position_at(n, &menu, event.position);
-                        this.set_cursor(pos);
-                    }
-                    this.menu = Some(event.position);
-                    this.end_hover();
-                    cx.notify();
-                }),
-            )
-            .into_any_element()
-    }
-
-    fn render_removed(&self, hunk: usize, i: usize, t: &Theme) -> AnyElement {
-        let Some(doc) = &self.doc else {
-            return div().into_any_element();
-        };
-        let Some(h) = doc.hunks.get(hunk) else {
-            return div().into_any_element();
-        };
-        let text = expand_tabs(h.removed.get(i).map(String::as_str).unwrap_or(""));
-        let empty = LineColors::new();
-        let colors = (h.old_start as usize + i)
-            .checked_sub(1)
-            .and_then(|ix| doc.base_colors.get(ix))
-            .unwrap_or(&empty);
-        let marks: Vec<_> = doc
-            .word_removed
-            .get(hunk)
-            .and_then(|lines| lines.get(i))
-            .into_iter()
-            .flatten()
-            .map(|r| (r.clone(), t.deleted.opacity(0.32)))
-            .collect();
-        self.code_row(t)
-            .bg(blend(t.deleted.opacity(0.13), t.editor))
-            .child(self.gutter(None, None, Some(t.deleted), false, t))
-            .child(self.code_cell(code_line_marked(&text, colors, &marks, &[], t), None, None))
-            .into_any_element()
-    }
-
-    /// One row above the current step's first line: "Step 2/3 · <title>" in the author's colour.
-    fn render_marker(&self, t: &Theme, _cx: &mut Context<Self>) -> AnyElement {
-        let Some(m) = &self.marker else {
-            return div().into_any_element();
-        };
-        let accent = t.player(m.slot);
-        h_flex()
-            .h(px(t.code_line_height))
-            .pl(px(self.gutter_width()))
-            .gap(px(8.))
-            .child(div().w(px(16.)).h(px(2.)).flex_none().bg(accent))
-            .child(
-                div()
-                    .font_family(t.mono_font.clone())
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(readable(accent, t.editor, TEXT_MIN))
-                    .flex_none()
-                    .child(format!("Step {}/{}", m.n, m.total)),
-            )
-            .child(
-                small(keep_last_word(&m.title))
-                    .text_color(t.muted)
-                    .whitespace_nowrap()
-                    .overflow_hidden()
-                    .text_ellipsis(),
-            )
-            .into_any_element()
-    }
 }
 
 impl Render for FileView {
@@ -1465,7 +772,7 @@ impl Render for FileView {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     this.dragging = false;
-                    this.end_scrollbar_drag(cx)
+                    this.end_scrollbar_drag(cx);
                 }),
             )
             // Released outside the view (over the panel, the title bar): the drag ends too.
@@ -1473,7 +780,7 @@ impl Render for FileView {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     this.dragging = false;
-                    this.end_scrollbar_drag(cx)
+                    this.end_scrollbar_drag(cx);
                 }),
             )
             .children(self.render_find_bar(&t, cx))
@@ -1498,7 +805,7 @@ impl Render for FileView {
                         canvas(
                             |_, _, _| (),
                             move |bounds, _, window, _| {
-                                let view = view.clone();
+                                let view = view;
                                 window.on_mouse_event(
                                     move |event: &ScrollWheelEvent, phase, _, cx| {
                                         if phase != DispatchPhase::Capture
@@ -1543,13 +850,6 @@ mod tests {
         let text = format!("First point.\n\n{}\n\nThird.", "x".repeat(500));
         assert_eq!(lead(&text), "First point.");
         assert_eq!(lead("One.\n\nTwo."), "One.\n\nTwo.");
-    }
-
-    #[test]
-    fn tabs_expand_to_four_column_stops() {
-        assert_eq!(expand_tabs("\tx"), "    x");
-        assert_eq!(expand_tabs("ab\tx"), "ab  x");
-        assert_eq!(expand_tabs("no tabs"), "no tabs");
     }
 
     #[test]
