@@ -1,6 +1,6 @@
 /**
  * GitHub bridge. The ONLY module that talks to a remote service, and it does so exclusively by
- * running the user's `gh` CLI (their existing auth; Reviewal never sees or stores the token).
+ * running the user's `gh` CLI (their existing auth; Gloss never sees or stores the token).
  *
  *   import: GET  repos/{owner}/{repo}/pulls/<n>/comments   → local annotations (idempotent)
  *   export: POST repos/{owner}/{repo}/pulls/<n>/reviews    → a PENDING review. `event` is never sent,
@@ -17,7 +17,7 @@ export class GhError extends Error {}
 
 /** Every GitHub call goes through here (tests stub `gh` on PATH and assert on these calls). */
 export function gh(ws: Workspace, args: string[], input?: string): unknown {
-  const r = spawnSync(process.env.REVIEWAL_GH ?? 'gh', args, {
+  const r = spawnSync(process.env.GLOSS_GH ?? 'gh', args, {
     cwd: ws.repo.root, input, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024,
     env: { ...process.env, GH_PROMPT_DISABLED: '1', NO_COLOR: '1', GH_NO_UPDATE_NOTIFIER: '1' },
   });
@@ -147,7 +147,7 @@ export interface ExportResult {
 
 function signature(a: Annotation): string {
   const who = a.actor.kind === 'agent' ? `🤖 ${a.actor.name}${a.actor.model ? ` (${a.actor.model})` : ''}` : a.actor.name;
-  return `\n\n<sub>${a.severity !== 'info' ? `**${a.severity}** · ` : ''}${who} · via Reviewal</sub>`;
+  return `\n\n<sub>${a.severity !== 'info' ? `**${a.severity}** · ` : ''}${who} · via Gloss</sub>`;
 }
 
 function commentBody(a: Annotation): string {

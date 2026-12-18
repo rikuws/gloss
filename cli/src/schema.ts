@@ -1,5 +1,5 @@
 /**
- * Versioned schema for Reviewal events. Every line in the event log is one `LdEvent`.
+ * Versioned schema for Gloss events. Every line in the event log is one `LdEvent`.
  * Bump SCHEMA_VERSION on any incompatible change and add a migration in `migrate()`.
  */
 export const SCHEMA_VERSION = 1 as const;

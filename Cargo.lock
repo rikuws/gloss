@@ -2001,6 +2001,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "gloss_app"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "giallo",
+ "gloss_core",
+ "gpui",
+ "log",
+ "lucide-icons",
+ "pulldown-cmark",
+ "regex",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "gloss_core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "log",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "glow"
 version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4317,35 +4346,6 @@ dependencies = [
  "svgtypes",
  "tiny-skia",
  "usvg",
-]
-
-[[package]]
-name = "reviewal_app"
-version = "0.1.0"
-dependencies = [
- "futures",
- "giallo",
- "gpui",
- "log",
- "lucide-icons",
- "pulldown-cmark",
- "regex",
- "reviewal_core",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "reviewal_core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "log",
- "regex",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
 ]
 
 [[package]]

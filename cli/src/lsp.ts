@@ -1,5 +1,5 @@
 /**
- * Language server that surfaces Reviewal notes in any LSP editor (VS Code, JetBrains via LSP4IJ, Neovim…).
+ * Language server that surfaces Gloss notes in any LSP editor (VS Code, JetBrains via LSP4IJ, Neovim…).
  *
  * Editors differ in what custom UI they allow, so everything goes through standard LSP surfaces:
  *  - inlay hints (end of line): "💬 claude-code with opus: <message> · View thread ›" for open notes,
@@ -28,8 +28,8 @@ import { WORKTREE, type Actor, type Anchor, type Severity } from './schema.ts';
 import type { Annotation, State } from './state.ts';
 import { Workspace } from './workspace.ts';
 
-export const RESOLVE_COMMAND = 'reviewal.resolve';
-export const OPEN_THREAD_COMMAND = 'reviewal.openThread';
+export const RESOLVE_COMMAND = 'gloss.resolve';
+export const OPEN_THREAD_COMMAND = 'gloss.openThread';
 
 const DEFAULT_SEVERITY: Record<Severity, DiagnosticSeverity> = {
   info: DiagnosticSeverity.Information,
@@ -97,7 +97,7 @@ export function threadCard(a: Annotation, now = Date.now()): string {
   const head = `${icon(a.actor)} **${byline(a.actor)}** · ${a.severity} · ${relativeTime(a.createdAt, now)}`;
   const replies = a.replies.map((r) => `\n\n---\n${icon(r.actor)} **${byline(r.actor)}** · ${relativeTime(r.ts, now)}\n\n${r.body}`).join('');
   const session = a.actor.session ? `\n\n<sub>session ${a.actor.session}</sub>` : '';
-  return `${head}\n\n${a.body}${replies}${session}\n\n---\n_View thread_ opens it in the Reviewal viewer · _Resolve_ is a code action`;
+  return `${head}\n\n${a.body}${replies}${session}\n\n---\n_View thread_ opens it in the Gloss viewer · _Resolve_ is a code action`;
 }
 
 const md = (value: string): MarkupContent => ({ kind: MarkupKind.Markdown, value });
@@ -130,7 +130,7 @@ export function notesForDocument(state: State, path: string, text: string, opts:
     out.push({
       kind: 'annotation', id: a.id, at,
       diagnostic: {
-        range: range(at), severity: o.severity[a.severity], source: 'reviewal', code: a.id.slice(0, 14),
+        range: range(at), severity: o.severity[a.severity], source: 'gloss', code: a.id.slice(0, 14),
         message: `${byline(a.actor)}: ${a.body}${a.replies.map((r) => `\n↳ ${byline(r.actor)}: ${r.body}`).join('')}` +
           `${at.method === 'fuzzy' ? ` (re-anchored, ${Math.round(at.confidence * 100)}%)` : ''}`,
         data: { id: a.id, kind: 'annotation' },
@@ -138,7 +138,7 @@ export function notesForDocument(state: State, path: string, text: string, opts:
       hint: hintAt(at.startLine, [
         { value: `💬 ${byline(a.actor)}: `, tooltip: md(card) },
         { value: oneLine(a.body, o.inlineWidth) + replies, tooltip: md(card) },
-        { value: '  View thread ›', tooltip: 'Open this thread in the Reviewal viewer', command: { title: 'View thread', command: OPEN_THREAD_COMMAND, arguments: [root, a.id] } },
+        { value: '  View thread ›', tooltip: 'Open this thread in the Gloss viewer', command: { title: 'View thread', command: OPEN_THREAD_COMMAND, arguments: [root, a.id] } },
       ]),
       hover: card,
     });
@@ -186,7 +186,7 @@ export function blameHints(lines: BlameLine[], now = Date.now()): InlayHint[] {
         `🤖 **${name}**${a!.model ? ` with **${a!.model}**` : ''}${when ? ` · ${when}` : ''}`,
         a!.prompt ? `\n\n> ${a!.prompt}` : '',
         `\n\n${l.commit ? `commit \`${l.commit.slice(0, 12)}\`` : 'not committed yet'}${a!.session ? ` · session \`${a!.session}\`` : ''}`,
-        '\n\n<sub>Reviewal agent blame · `reviewal blame <file>`</sub>',
+        '\n\n<sub>Gloss agent blame · `gloss blame <file>`</sub>',
       ].join('');
       hints.push({
         position: { line: l.line - 1, character: l.text.length },
@@ -334,7 +334,7 @@ export function startLanguageServer(connection: Connection): () => Promise<void>
         codeLensProvider: { resolveProvider: false },
         executeCommandProvider: { commands: [RESOLVE_COMMAND, OPEN_THREAD_COMMAND] },
       },
-      serverInfo: { name: 'reviewal', version: '0.2.0' },
+      serverInfo: { name: 'gloss', version: '0.2.0' },
     };
   });
 
@@ -370,8 +370,8 @@ export function startLanguageServer(connection: Connection): () => Promise<void>
     return notesFor(doc)
       .filter((n) => n.kind === 'annotation' && line >= n.at.startLine && line <= n.at.endLine)
       .flatMap((n) => [
-        { title: 'View Reviewal thread', kind: CodeActionKind.QuickFix, command: { title: 'View thread', command: OPEN_THREAD_COMMAND, arguments: [root, n.id] } },
-        { title: 'Resolve Reviewal note', kind: CodeActionKind.QuickFix, ...(n.diagnostic ? { diagnostics: [n.diagnostic] } : {}), command: { title: 'Resolve', command: RESOLVE_COMMAND, arguments: [root, n.id] } },
+        { title: 'View Gloss thread', kind: CodeActionKind.QuickFix, command: { title: 'View thread', command: OPEN_THREAD_COMMAND, arguments: [root, n.id] } },
+        { title: 'Resolve Gloss note', kind: CodeActionKind.QuickFix, ...(n.diagnostic ? { diagnostics: [n.diagnostic] } : {}), command: { title: 'Resolve', command: RESOLVE_COMMAND, arguments: [root, n.id] } },
       ]);
   });
 
@@ -397,7 +397,7 @@ export function startLanguageServer(connection: Connection): () => Promise<void>
       try {
         return await openThread(root, id);
       } catch (err) {
-        void connection.window.showErrorMessage(`Reviewal: ${(err as Error).message}`);
+        void connection.window.showErrorMessage(`Gloss: ${(err as Error).message}`);
         return null;
       }
     }

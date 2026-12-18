@@ -42,13 +42,13 @@ test('viewer enforces host, token, cookie, CSP and custom-header CSRF guard', as
       method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify({ path: 'src/m.ts', side: 'new', startLine: 8, body: 'why the comment?', severity: 'suggestion' }),
     });
-    assert.equal((await post({})).status, 403, 'missing X-Reviewal header');
-    const created = await post({ 'X-Reviewal': '1' });
+    assert.equal((await post({})).status, 403, 'missing X-Gloss header');
+    const created = await post({ 'X-Gloss': '1' });
     assert.equal(created.status, 200, created.body);
     const a = JSON.parse(created.body);
     assert.equal(a.actor.kind, 'human', 'viewer actions are the human\'s, not the launching agent\'s');
     assert.equal(a.anchor.rev, c2);
-    const resolved = await req(v.port, `/api/annotations/${a.id}/resolve`, { method: 'POST', headers: { Cookie: cookie, 'X-Reviewal': '1' } });
+    const resolved = await req(v.port, `/api/annotations/${a.id}/resolve`, { method: 'POST', headers: { Cookie: cookie, 'X-Gloss': '1' } });
     assert.equal(JSON.parse(resolved.body).status, 'resolved');
   } finally {
     await v.close();

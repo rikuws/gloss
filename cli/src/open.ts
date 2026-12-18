@@ -1,5 +1,5 @@
 /**
- * `reviewal open [<path>[:<line>]]`: show the current repository in Reviewal.
+ * `gloss open [<path>[:<line>]]`: show the current repository in Gloss.
  *
  * Opens the repo folder plus a file at a line in its own window. If the app is already running, the
  * request is handed to it (a second launch forwards and exits). With no path, it opens the first
@@ -14,16 +14,16 @@ import { WORKTREE } from './schema.ts';
 import { UsageError, type Workspace } from './workspace.ts';
 
 export function findIde(): string | null {
-  // An explicit REVIEWAL_IDE is the only candidate: a wrong path is an error, not a silent fallback.
-  const explicit = process.env.REVIEWAL_IDE;
+  // An explicit GLOSS_IDE is the only candidate: a wrong path is an error, not a silent fallback.
+  const explicit = process.env.GLOSS_IDE;
   if (explicit) return existsSync(explicit) ? explicit : null;
   const exe = process.platform === 'win32' ? '.exe' : '';
   const candidates = [
     // In a checkout this package lives at `cli/`; from src/ or dist/ the repo root is ../../.
     // Installed elsewhere (npm install -g), these do not exist and the app's own place is used.
-    fileURLToPath(new URL(`../../target/release/reviewal${exe}`, import.meta.url)),
-    fileURLToPath(new URL(`../../target/debug/reviewal${exe}`, import.meta.url)),
-    '/Applications/Reviewal.app/Contents/MacOS/reviewal',
+    fileURLToPath(new URL(`../../target/release/gloss${exe}`, import.meta.url)),
+    fileURLToPath(new URL(`../../target/debug/gloss${exe}`, import.meta.url)),
+    '/Applications/Gloss.app/Contents/MacOS/gloss',
   ];
   return candidates.find((c): c is string => !!c && existsSync(c)) ?? null;
 }
@@ -61,12 +61,12 @@ export function openInIde(ws: Workspace, target?: string, o: { dryRun?: boolean 
   if (rel) args.push(join(ws.repo.root, rel) + suffix);
   const result: OpenResult = { opened: false, ide, target: rel ? rel + suffix : '(repository)', args };
   if (!ide) {
-    throw new UsageError('Reviewal not found. Build it (in the repo root: cargo build -p reviewal_app) or set REVIEWAL_IDE; or use `reviewal diff open <base>` for the web viewer.');
+    throw new UsageError('Gloss not found. Build it (in the repo root: cargo build -p gloss_app) or set GLOSS_IDE; or use `gloss diff open <base>` for the web viewer.');
   }
   if (o.dryRun) return result;
   // A failed launch (missing or not executable) must not crash the CLI with an unhandled event.
   const child = spawn(ide, args, { detached: true, stdio: 'ignore', cwd: ws.repo.root });
-  child.on('error', (err) => process.stderr.write(`reviewal: could not start ${ide}: ${err.message}\n`));
+  child.on('error', (err) => process.stderr.write(`gloss: could not start ${ide}: ${err.message}\n`));
   child.unref();
   result.opened = true;
   return result;

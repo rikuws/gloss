@@ -5,7 +5,7 @@
  *  - Bound to 127.0.0.1, random port by default.
  *  - A random token is handed out in the launch URL and exchanged for an HttpOnly SameSite=Strict
  *    cookie named for this port (cookies are shared across ports of one host, so each viewer keeps
- *    its own); every API call requires the cookie (or the X-Reviewal-Token header). The launch URL
+ *    its own); every API call requires the cookie (or the X-Gloss-Token header). The launch URL
  *    stays valid for the life of the viewer, so it can be opened again; the token dies with it.
  *  - Host header must be 127.0.0.1:<port> or localhost:<port> (DNS-rebinding defence).
  *  - Mutating requests require a custom header, which forces a CORS preflight we never approve.
@@ -172,8 +172,8 @@ export async function openViewer(ws: Workspace, o: ViewerOptions): Promise<Viewe
         });
         return res.end();
       }
-      const presented = cookieToken(req, port) ?? (req.headers['x-reviewal-token'] as string | undefined) ?? '';
-      if (!safeEq(presented, token)) return send(res, 403, 'forbidden: open the URL printed by `reviewal diff open`', 'text/plain');
+      const presented = cookieToken(req, port) ?? (req.headers['x-gloss-token'] as string | undefined) ?? '';
+      if (!safeEq(presented, token)) return send(res, 403, 'forbidden: open the URL printed by `gloss diff open`', 'text/plain');
 
       if (req.method === 'GET' && STATIC[url.pathname]) {
         const file = STATIC[url.pathname]!;
@@ -197,7 +197,7 @@ export async function openViewer(ws: Workspace, o: ViewerOptions): Promise<Viewe
         return;
       }
       if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
-        if (req.headers['x-reviewal'] !== '1') return send(res, 403, 'missing X-Reviewal header', 'text/plain');
+        if (req.headers['x-gloss'] !== '1') return send(res, 403, 'missing X-Gloss header', 'text/plain');
         const body = (await readBody(req)) as Record<string, unknown>;
         const m = url.pathname.match(/^\/api\/annotations\/([A-Za-z0-9_.:-]+)\/(resolve|reopen|reply)$/);
         if (url.pathname === '/api/annotations') {

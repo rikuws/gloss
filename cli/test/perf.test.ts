@@ -79,13 +79,13 @@ test('event log: read + reduce 10,000 events', () => {
   r.write('big.ts', TEXT);
   r.commit('big');
   const ws = Workspace.open(r.dir, { kind: 'agent', name: 'bench' });
-  mkdirSync(join(r.dir, '.git/reviewal'), { recursive: true });
+  mkdirSync(join(r.dir, '.git/gloss'), { recursive: true });
   const lines: string[] = [];
   for (let i = 0; i < 10_000; i++) {
     const anchor = ANCHORS[i % ANCHORS.length]!;
     lines.push(JSON.stringify(makeEvent('annotation.add', ws.actor, { annotationId: newId('a'), anchor, body: `n${i}`, severity: 'info' })));
   }
-  appendFileSync(join(r.dir, '.git/reviewal/events.jsonl'), lines.join('\n') + '\n');
+  appendFileSync(join(r.dir, '.git/gloss/events.jsonl'), lines.join('\n') + '\n');
   budget('read + reduce 10k events', time(() => { ws.state(); }, 3), 150);
   // CLI cold start end-to-end (node startup + TS strip + git rev-parse + read 10k events), JSON output of 10k items.
   const t = performance.now();

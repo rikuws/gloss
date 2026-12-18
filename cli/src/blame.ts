@@ -3,9 +3,9 @@
  *
  * - `record --commit <rev>`: attribute the lines a commit added (vs. its first parent) to the current actor.
  * - `record` (no commit): snapshot hashes of lines the working tree adds vs. HEAD (incl. untracked files)
- *   into `<git-common-dir>/reviewal/blame-pending.jsonl`. Only hashes are stored, never code.
+ *   into `<git-common-dir>/gloss/blame-pending.jsonl`. Only hashes are stored, never code.
  * - `attach [rev]` (post-commit hook): match a commit's added lines against pending hashes and write
- *   attribution to `refs/notes/reviewal/blame` keyed by the commit.
+ *   attribution to `refs/notes/gloss/blame` keyed by the commit.
  * - `blame <file>`: `git blame --porcelain` + notes lookup per (commit, original line).
  */
 import { createHash } from 'node:crypto';
@@ -278,7 +278,7 @@ export function formatBlame(lines: BlameLine[]): string {
 export function describeRecord(r: RecordResult): string {
   return r.mode === 'commit'
     ? `recorded ${r.lines} line(s) in ${r.files} file(s) for ${r.commit.slice(0, 8)}`
-    : `recorded ${r.lines} pending line(s) in ${r.files} file(s) (${r.id}); they attach on commit via the post-commit hook or \`reviewal blame attach\``;
+    : `recorded ${r.lines} pending line(s) in ${r.files} file(s) (${r.id}); they attach on commit via the post-commit hook or \`gloss blame attach\``;
 }
 
 /** Install the opt-in post-commit hook and keep blame notes across rebase/amend. */
@@ -286,12 +286,12 @@ export function installHooks(ws: Workspace): string {
   const hooksDir = resolve(ws.repo.root, git(ws.repo.root, ['rev-parse', '--git-path', 'hooks']).trim());
   mkdirSync(hooksDir, { recursive: true });
   const hook = join(hooksDir, 'post-commit');
-  const line = 'command -v reviewal >/dev/null 2>&1 && reviewal blame attach HEAD >/dev/null 2>&1 || true # reviewal';
+  const line = 'command -v gloss >/dev/null 2>&1 && gloss blame attach HEAD >/dev/null 2>&1 || true # gloss';
   const before = existsSync(hook) ? readFileSync(hook, 'utf8') : '#!/bin/sh\n';
-  // Drop the line installed under the old name (LocalDelta, before 2026-12-11).
-  let text = before.split('\n').filter((l) => !l.endsWith('# localdelta')).join('\n');
+  // Drop the line installed under an old name (Reviewal until 2026-12-18, LocalDelta before that).
+  let text = before.split('\n').filter((l) => !l.endsWith('# localdelta') && !l.endsWith('# reviewal')).join('\n');
   let msg = `post-commit hook already present: ${hook}`;
-  if (!text.includes('# reviewal')) text = text.replace(/\n?$/, '\n') + line + '\n';
+  if (!text.includes('# gloss')) text = text.replace(/\n?$/, '\n') + line + '\n';
   if (text !== before) {
     writeFileSync(hook, text);
     chmodSync(hook, 0o755);

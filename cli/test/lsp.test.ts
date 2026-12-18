@@ -27,7 +27,7 @@ test('LSP: diagnostics + inline agent messages + agent blame, following unsaved 
   try {
     const init = await c.request('initialize', { processId: null, rootUri: pathToFileURL(r.dir).href, capabilities: { window: { showDocument: { support: true } } } });
     assert.ok(init.capabilities.inlayHintProvider);
-    assert.deepEqual(init.capabilities.executeCommandProvider.commands.sort(), ['reviewal.openThread', 'reviewal.resolve']);
+    assert.deepEqual(init.capabilities.executeCommandProvider.commands.sort(), ['gloss.openThread', 'gloss.resolve']);
     c.notify('initialized', {});
     const uri = pathToFileURL(`${r.dir}/m.ts`).href;
     c.notify('textDocument/didOpen', { textDocument: { uri, languageId: 'typescript', version: 1, text: readFileSync(`${r.dir}/m.ts`, 'utf8') } });
@@ -66,7 +66,7 @@ test('LSP: diagnostics + inline agent messages + agent blame, following unsaved 
     assert.match(hover.contents.value, /check underflow/);
 
     // View thread: starts the local viewer and asks the editor to open it externally.
-    await c.request('workspace/executeCommand', { command: 'reviewal.openThread', arguments: [r.dir, a.id] });
+    await c.request('workspace/executeCommand', { command: 'gloss.openThread', arguments: [r.dir, a.id] });
     const show = c.serverRequests.find((q) => q.method === 'window/showDocument');
     assert.ok(show, 'window/showDocument sent');
     assert.equal(show.params.external, true);
@@ -80,7 +80,7 @@ test('LSP: diagnostics + inline agent messages + agent blame, following unsaved 
 
     // Code actions: View thread + Resolve; resolving clears the note.
     const actions = await c.request('textDocument/codeAction', { textDocument: { uri }, range: d2.diagnostics[0].range, context: { diagnostics: [] } });
-    assert.deepEqual(actions.map((x: any) => x.title), ['View Reviewal thread', 'Resolve Reviewal note']);
+    assert.deepEqual(actions.map((x: any) => x.title), ['View Gloss thread', 'Resolve Gloss note']);
     await c.request('workspace/executeCommand', { command: actions[1].command.command, arguments: actions[1].command.arguments });
     assert.equal(Workspace.open(r.dir).getAnnotation(a.id).status, 'resolved');
     const lenses = await c.request('textDocument/codeLens', { textDocument: { uri } });

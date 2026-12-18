@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Builds a release Gloss.app and signs it:
+#
+#   scripts/bundle-gloss            # target/gloss/Gloss.app
+#   scripts/bundle-gloss -i         # and installs it in /Applications
+#
+# Builds only the `gloss` binary (crates/gloss_app). The app needs no entitlements:
+# it generates no code at runtime and asks for no protected resources.
+#
+# Environment:
+#   GLOSS_VERSION   CFBundleShortVersionString, e.g. 0.2.0 (default 0.0.0)
+#   GLOSS_BUILD     CFBundleVersion (default: the version)
+#   GLOSS_TARGET    Rust target triple (default: this Mac's)
+#   GLOSS_SIGNING   auto (default): Developer ID, else Apple Development, else ad hoc
+#                      developer-id: Developer ID or fail
+#                      adhoc: no certificate; runs only on the Mac that built it
+#   SIGN_IDENTITY      a certificate's SHA-1 or name, or "-"; overrides GLOSS_SIGNING
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+install=false
+while getopts 'ih' flag; do
+    case "$flag" in
+        i) install=true ;;
+        *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    esac
+done
+
+VERSION="${GLOSS_VERSION:-0.0.0}"
+VERSION="${VERSION#v}"
+BUILD="${GLOSS_BUILD:-$VERSION}"
+TARGET="${GLOSS_TARGET:-$(rustc -vV | sed -n 's/^host: //p')}"
+OUT=target/gloss
+APP="$OUT/Gloss.app"
+RESOURCES=crates/gloss_app/resources
+BINARY="target/$TARGET/release/gloss"
+
+source scripts/lib/gloss-signing.sh
+
+export MACOSX_DEPLOYMENT_TARGET=12.0
+rustup target add "$TARGET" >/dev/null
+
+echo "Building gloss $VERSION ($BUILD) for $TARGET"
+cargo build --release --package gloss_app --bin gloss --target "$TARGET"
+
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$BINARY" "$APP/Contents/MacOS/gloss"
+# Symbols stay in $BINARY, for script/release-gloss's dSYM.
+strip -x "$APP/Contents/MacOS/gloss"
+cp "$RESOURCES/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+cp "$RESOURCES/Info.plist" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy \
+    -c "Set :CFBundleShortVersionString $VERSION" \
+    -c "Set :CFBundleVersion $BUILD" \
+    "$APP/Contents/Info.plist"
+plutil -lint "$APP/Contents/Info.plist" >/dev/null
+
+if [[ "$SIGN_IDENTITY" == "-" ]]; then
+    echo "Signing ad hoc: this copy runs only on the Mac that built it."
+    codesign --force --sign - "$APP"
+else
+    echo "Signing with $(gloss_identity_name "$SIGN_IDENTITY") ($SIGN_IDENTITY)"
+    codesign --force --sign "$SIGN_IDENTITY" --timestamp --options runtime "$APP"
+fi
+codesign --verify --strict --verbose=2 "$APP"
+
+if [[ "$install" == true ]]; then
+    rm -rf /Applications/Gloss.app
+    ditto "$APP" /Applications/Gloss.app
+    echo "Installed /Applications/Gloss.app"
+else
+    echo "$APP"
+fi

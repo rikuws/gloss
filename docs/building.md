@@ -36,13 +36,13 @@ Unix socket, so on Windows every launch opens its own instance.
 
 ```sh
 (cd cli && npm ci && npm run build)
-scripts/reviewal-demo-repo.sh /tmp/reviewal-demo-repo    # a scratch repository with a review
-cargo run -p reviewal_app -- /tmp/reviewal-demo-repo
+scripts/gloss-demo-repo.sh /tmp/gloss-demo-repo    # a scratch repository with a review
+cargo run -p gloss_app -- /tmp/gloss-demo-repo
 ```
 
-`reviewal [folder] [file[:line]]` opens the git repository that contains the path. To put the
-command-line tool on your PATH, run `npm link` in `cli/`; `reviewal open` then finds the app in
-`target/release`, `target/debug` or `/Applications`, or wherever `REVIEWAL_IDE` points.
+`gloss [folder] [file[:line]]` opens the git repository that contains the path. To put the
+command-line tool on your PATH, run `npm link` in `cli/`; `gloss open` then finds the app in
+`target/release`, `target/debug` or `/Applications`, or wherever `GLOSS_IDE` points.
 
 ## Checks
 
@@ -66,24 +66,24 @@ to look at or take a screenshot of:
 
 | Variable | Effect |
 | --- | --- |
-| `REVIEWAL_DEMO_STEP=<n>` | Start on walkthrough step `n`. |
-| `REVIEWAL_DEMO_ASK="<path>:<a>-<b>\|<question>"` | Open the Ask composer on those lines with the question typed. Add `REVIEWAL_DEMO_ASK_SUBMIT=1` to send it. |
-| `REVIEWAL_AGENT=claude-code\|copilot-cli\|codex` | The agent Ask uses, over the settings file. |
-| `REVIEWAL_THEME=night\|day` | The theme, over the settings file and the system. |
-| `REVIEWAL_WINDOW_SIZE=<w>x<h>` | The window's size. |
-| `REVIEWAL_SOCKET_DIR=<dir>` | Where the single-instance socket goes, so a test instance does not hand its launch to yours. |
+| `GLOSS_DEMO_STEP=<n>` | Start on walkthrough step `n`. |
+| `GLOSS_DEMO_ASK="<path>:<a>-<b>\|<question>"` | Open the Ask composer on those lines with the question typed. Add `GLOSS_DEMO_ASK_SUBMIT=1` to send it. |
+| `GLOSS_AGENT=claude-code\|copilot-cli\|codex` | The agent Ask uses, over the settings file. |
+| `GLOSS_THEME=night\|day` | The theme, over the settings file and the system. |
+| `GLOSS_WINDOW_SIZE=<w>x<h>` | The window's size. |
+| `GLOSS_SOCKET_DIR=<dir>` | Where the single-instance socket goes, so a test instance does not hand its launch to yours. |
 
 Point `XDG_CONFIG_HOME` at a scratch folder to keep a test instance away from your own
 settings, on macOS and Linux. `XDG_STATE_HOME` does the same for state (the panel width and
 trusted folders) on Linux only: on macOS state is always
-`~/Library/Application Support/Reviewal/state.json`, so a test instance there shares it with
+`~/Library/Application Support/Gloss/state.json`, so a test instance there shares it with
 yours unless you run it with `HOME` set to a scratch folder. On a Linux machine without a display, run under Xvfb with a
 window manager (GPUI draws nothing without one).
 
 ## Conventions
 
 - New behaviour that the CLI and the app share goes in both `cli/src` and
-  `crates/reviewal_core`, with the vectors regenerated (in `cli/`:
+  `crates/gloss_core`, with the vectors regenerated (in `cli/`:
   `node scripts/gen-vectors.ts > test/vectors/core-v1.json`). See `docs/architecture.md`.
 - The app depends on GPUI as a library and takes no code from any editor. Don't copy any in.
 - The app makes no network connection. Keep it that way; `cli/test/egress.test.ts` holds the CLI
@@ -91,4 +91,4 @@ window manager (GPUI draws nothing without one).
 - Third-party code and assets are listed in `THIRD_PARTY_NOTICES.md`. Add to it when you add a
   dependency that ships in the app.
 
-Releases are built on a Mac: see `crates/reviewal_app/RELEASING.md`.
+Releases are built on a Mac: see `crates/gloss_app/RELEASING.md`.

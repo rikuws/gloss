@@ -17,7 +17,7 @@ test('agent blame: pending record → attach on commit → per-line attribution;
     'blame', 'record', '--prompt', 'add mul and twice');
   assert.deepEqual([rec.mode, rec.files, rec.lines], ['pending', 2, 4]);
   // Pending file stores hashes only, never code.
-  const pending = readFileSync(join(r.dir, '.git/reviewal/blame-pending.jsonl'), 'utf8');
+  const pending = readFileSync(join(r.dir, '.git/gloss/blame-pending.jsonl'), 'utf8');
   assert.ok(!pending.includes('a * b') && !pending.includes('twice ='), 'no source text in pending records');
 
   const wt = await runJson(r.dir, 'blame', 'm.ts');
@@ -46,7 +46,7 @@ test('agent blame: pending record → attach on commit → per-line attribution;
   // With hooks installed, notes.rewriteRef keeps attribution across amend/rebase.
   const hooks = (await run(r.dir, 'hooks', 'install')).out;
   assert.match(hooks, /post-commit/);
-  assert.match(readFileSync(join(r.dir, '.git/hooks/post-commit'), 'utf8'), /reviewal blame attach HEAD/);
+  assert.match(readFileSync(join(r.dir, '.git/hooks/post-commit'), 'utf8'), /gloss blame attach HEAD/);
   r.git('commit', '-q', '--amend', '-m', 'mul (amended)');
   const after = await runJson(r.dir, 'blame', 'm.ts');
   assert.equal(after.find((l: any) => l.text.includes('a * b')).agent?.agent, 'claude-code');

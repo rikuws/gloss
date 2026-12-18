@@ -1,4 +1,4 @@
-// A full local Reviewal session, run under the egress guard by egress.test.ts.
+// A full local Gloss session, run under the egress guard by egress.test.ts.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';

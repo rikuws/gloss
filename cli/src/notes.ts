@@ -4,17 +4,17 @@
  * sharing of the event log (events grouped by the commit their anchor/range refers to).
  *
  * Refs:
- *   refs/notes/reviewal/events  – review events (annotations, highlights, walkthroughs)
- *   refs/notes/reviewal/blame   – agent attribution records
+ *   refs/notes/gloss/events  – review events (annotations, highlights, walkthroughs)
+ *   refs/notes/gloss/blame   – agent attribution records
  */
 import { spawnSync } from 'node:child_process';
 import { git, GitError, headSha, tryGit, type Repo } from './git.ts';
 import { parseEvent, WORKTREE, type LdEvent } from './schema.ts';
 import type { Workspace } from './workspace.ts';
 
-export const EVENTS_REF = 'refs/notes/reviewal/events';
-export const BLAME_REF = 'refs/notes/reviewal/blame';
-export const NOTES_GLOB = 'refs/notes/reviewal/*';
+export const EVENTS_REF = 'refs/notes/gloss/events';
+export const BLAME_REF = 'refs/notes/gloss/blame';
+export const NOTES_GLOB = 'refs/notes/gloss/*';
 
 export function readNote(repo: Repo, ref: string, commit: string): string[] {
   const out = tryGit(repo.root, ['notes', `--ref=${ref}`, 'show', commit]);
@@ -117,9 +117,9 @@ export function pushNotes(ws: Workspace, remote: string): void {
 
 /** Fetch remote notes into a staging namespace, merge with cat_sort_uniq, then import. */
 export function pullNotes(ws: Workspace, remote: string): { added: number } {
-  git(ws.repo.root, ['fetch', remote, `+${NOTES_GLOB}:refs/notes/reviewal-remote/${remote}/*`]);
+  git(ws.repo.root, ['fetch', remote, `+${NOTES_GLOB}:refs/notes/gloss-remote/${remote}/*`]);
   for (const ref of [EVENTS_REF, BLAME_REF]) {
-    const remoteRef = ref.replace('refs/notes/reviewal/', `refs/notes/reviewal-remote/${remote}/`);
+    const remoteRef = ref.replace('refs/notes/gloss/', `refs/notes/gloss-remote/${remote}/`);
     if (tryGit(ws.repo.root, ['rev-parse', '--verify', remoteRef]) === null) continue;
     git(ws.repo.root, ['notes', `--ref=${ref}`, 'merge', '-q', '-s', 'cat_sort_uniq', remoteRef]);
   }

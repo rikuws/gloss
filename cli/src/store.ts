@@ -1,5 +1,5 @@
 /**
- * Append-only event log at `<git-common-dir>/reviewal/events.jsonl`.
+ * Append-only event log at `<git-common-dir>/gloss/events.jsonl`.
  * One JSON event per line; never rewritten, only appended (imports dedupe by event id).
  */
 import { randomBytes } from 'node:crypto';
@@ -12,35 +12,41 @@ import { tryGit, type Repo } from './git.ts';
 import { parseEvent, SCHEMA_VERSION, type Actor, type LdEvent } from './schema.ts';
 
 export function storeDir(repo: Repo): string {
-  const dir = join(repo.commonDir, 'reviewal');
+  const dir = join(repo.commonDir, 'gloss');
   migrateLegacyStore(repo, dir);
   return dir;
 }
 
+/** Earlier names, newest first: Reviewal until 2026-12-18, LocalDelta until 2026-12-11. */
+const LEGACY_NAMES = ['reviewal', 'localdelta'];
+
 /**
- * Reviewal was called LocalDelta until 2026-12-11. A repo reviewed before then keeps its notes in
- * `<git-common-dir>/localdelta` and `refs/notes/localdelta/*`: move them over (checked on every
- * open; it costs a few `stat` calls). The
- * Rust store in the app does the same, so whichever runs first migrates. The folder and the refs
- * are handled separately: either can already be done (or, for fetched notes, never have existed).
+ * A repo reviewed under an earlier name keeps its notes in `<git-common-dir>/<old name>` and
+ * `refs/notes/<old name>/*`: move them over (checked on every open; it costs a few `stat`
+ * calls). Where two old names are present, the newer one wins. The Rust store in the app does
+ * the same, so whichever runs first migrates. The folder and the refs are handled separately:
+ * either can already be done (or, for fetched notes, never have existed).
  */
 function migrateLegacyStore(repo: Repo, dir: string): void {
-  const legacy = join(repo.commonDir, 'localdelta');
-  if (!existsSync(dir) && existsSync(legacy)) {
-    try {
-      renameSync(legacy, dir);
-    } catch (err) {
-      // Another process may have moved it first; otherwise carry on with an empty store.
-      if (!existsSync(dir)) process.stderr.write(`reviewal: could not move ${legacy} to ${dir}: ${(err as Error).message}\n`);
+  const packed = packedRefs(repo);
+  for (const legacyName of LEGACY_NAMES) {
+    const legacy = join(repo.commonDir, legacyName);
+    if (!existsSync(dir) && existsSync(legacy)) {
+      try {
+        renameSync(legacy, dir);
+      } catch (err) {
+        // Another process may have moved it first; otherwise carry on with an empty store.
+        if (!existsSync(dir)) process.stderr.write(`gloss: could not move ${legacy} to ${dir}: ${(err as Error).message}\n`);
+      }
     }
-  }
-  const hasOldRefs = existsSync(join(repo.commonDir, 'refs/notes/localdelta')) || packedRefs(repo).includes('refs/notes/localdelta/');
-  if (!hasOldRefs) return;
-  for (const name of ['events', 'blame']) {
-    const old = tryGit(repo.root, ['rev-parse', '--verify', '--quiet', `refs/notes/localdelta/${name}`])?.trim();
-    if (old && !tryGit(repo.root, ['rev-parse', '--verify', '--quiet', `refs/notes/reviewal/${name}`])?.trim()) {
-      // The zero old value makes git refuse if the ref appeared in the meantime.
-      tryGit(repo.root, ['update-ref', `refs/notes/reviewal/${name}`, old, '0'.repeat(old.length)]);
+    const hasOldRefs = existsSync(join(repo.commonDir, 'refs/notes', legacyName)) || packed.includes(`refs/notes/${legacyName}/`);
+    if (!hasOldRefs) continue;
+    for (const name of ['events', 'blame']) {
+      const old = tryGit(repo.root, ['rev-parse', '--verify', '--quiet', `refs/notes/${legacyName}/${name}`])?.trim();
+      if (old && !tryGit(repo.root, ['rev-parse', '--verify', '--quiet', `refs/notes/gloss/${name}`])?.trim()) {
+        // The zero old value makes git refuse if the ref appeared in the meantime.
+        tryGit(repo.root, ['update-ref', `refs/notes/gloss/${name}`, old, '0'.repeat(old.length)]);
+      }
     }
   }
 }
@@ -114,7 +120,7 @@ export class EventStore {
     return { events, skipped };
   }
 
-  /** Append events atomically w.r.t. other Reviewal writers (lock file + single write). */
+  /** Append events atomically w.r.t. other Gloss writers (lock file + single write). */
   append(events: LdEvent[]): void {
     if (events.length === 0) return;
     for (const e of events) parseEvent(e); // never write something we could not read back

@@ -2,9 +2,9 @@
 
 ## The settings file
 
-`settings.json` lives in `~/.config/reviewal` (or `$XDG_CONFIG_HOME/reviewal`); on Windows,
-`%APPDATA%\Reviewal`. ⌘, (Ctrl-, elsewhere) creates it with every key commented out and opens
-it in your system's editor, because Reviewal does not edit files.
+`settings.json` lives in `~/.config/gloss` (or `$XDG_CONFIG_HOME/gloss`); on Windows,
+`%APPDATA%\Gloss`. ⌘, (Ctrl-, elsewhere) creates it with every key commented out and opens
+it in your system's editor, because Gloss does not edit files.
 
 The file is JSON with `//` and `/* */` comments and trailing commas allowed. It is re-read when
 you save it, and open windows follow. A key with a wrong value keeps its default and is named
@@ -12,7 +12,7 @@ in the status bar; unknown keys are ignored.
 
 | Key | Values | Default |
 | --- | --- | --- |
-| `theme` | `"system"`, `"light"` (Reviewal Day) or `"dark"` (Reviewal Night); also as `{ "mode": … }` | `"system"` |
+| `theme` | `"system"`, `"light"` (Gloss Day) or `"dark"` (Gloss Night); also as `{ "mode": … }` | `"system"` |
 | `buffer_font_family` | The code font's name | `"Geist Mono"` |
 | `buffer_font_size` | Code size in pixels, 6 to 100 | `15` |
 | `ui_font_family` | The font of everything that is not code | `"Geist"` |
@@ -30,20 +30,20 @@ in the status bar; unknown keys are ignored.
 }
 ```
 
-Ask picks its agent in this order: the `REVIEWAL_AGENT` environment variable, the `agent`
+Ask picks its agent in this order: the `GLOSS_AGENT` environment variable, the `agent`
 setting, the agent that wrote the review's walkthrough or latest note, then the first agent CLI
 found on your machine.
 
 ## What else is remembered
 
 The panel width you dragged to and the folders you trusted are kept in `state.json`, in
-`~/Library/Application Support/Reviewal` on macOS, `$XDG_STATE_HOME/reviewal` (default
-`~/.local/state/reviewal`) on Linux and `%LOCALAPPDATA%\Reviewal` on Windows. Deleting the file
+`~/Library/Application Support/Gloss` on macOS, `$XDG_STATE_HOME/gloss` (default
+`~/.local/state/gloss`) on Linux and `%LOCALAPPDATA%\Gloss` on Windows. Deleting the file
 resets both.
 
 ## Language servers
 
-Hover, go to definition, references and diagnostics come from a language server. Reviewal
+Hover, go to definition, references and diagnostics come from a language server. Gloss
 never downloads one: it uses what is already on your PATH, and only after you trust the folder
 (a server runs code from the folder it serves).
 

@@ -1,7 +1,7 @@
 /**
- * MCP server (stdio). Exposes Reviewal operations to any MCP-capable coding agent.
+ * MCP server (stdio). Exposes Gloss operations to any MCP-capable coding agent.
  * The calling agent is identified from the MCP `clientInfo` (e.g. "claude-code"), plus
- * REVIEWAL_SESSION / REVIEWAL_MODEL if the launcher sets them.
+ * GLOSS_SESSION / GLOSS_MODEL if the launcher sets them.
  */
 import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
@@ -41,18 +41,18 @@ const ok = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.
 const fail = (err: unknown) => ({ isError: true, content: [{ type: 'text' as const, text: (err as Error).message }] });
 
 export function createMcpServer(defaultCwd: string): McpServer {
-  const server = new McpServer({ name: 'reviewal', version: VERSION }, {
+  const server = new McpServer({ name: 'gloss', version: VERSION }, {
     instructions:
-      'Reviewal stores code-review notes locally in the git repo (never uploaded). Use annotate_add to leave ' +
+      'Gloss stores code-review notes locally in the git repo (never uploaded). Use annotate_add to leave ' +
       'line-anchored review comments, highlight_add to point at code, walkthrough_create + walkthrough_step to ' +
       'build a numbered tour of a change, diff_open to show the human a diff with your notes, and blame_record ' +
       'after you edit files so humans can see which agent session produced which lines.',
   });
-  const session = process.env.REVIEWAL_SESSION ?? randomUUID();
+  const session = process.env.GLOSS_SESSION ?? randomUUID();
   const actor = (): Partial<Actor> => {
     const client = server.server.getClientVersion();
-    const a: Partial<Actor> = { kind: 'agent', name: process.env.REVIEWAL_AGENT ?? client?.name ?? 'mcp-agent', session };
-    if (process.env.REVIEWAL_MODEL) a.model = process.env.REVIEWAL_MODEL;
+    const a: Partial<Actor> = { kind: 'agent', name: process.env.GLOSS_AGENT ?? client?.name ?? 'mcp-agent', session };
+    if (process.env.GLOSS_MODEL) a.model = process.env.GLOSS_MODEL;
     return a;
   };
   // The `repo` argument may name the server's own repository, a folder inside its working
@@ -86,7 +86,7 @@ export function createMcpServer(defaultCwd: string): McpServer {
     }) as never);
   };
 
-  tool('annotate_add', 'Attach a review comment to a line range. Stored locally in .git/reviewal.', {
+  tool('annotate_add', 'Attach a review comment to a line range. Stored locally in .git/gloss.', {
     ...loc, ...repoArg,
     body: z.string().min(1).describe('Comment text (Markdown)'),
     severity: z.enum(SEVERITIES as [string, ...string[]]).optional().describe('info | suggestion | warning | blocker'),
@@ -187,7 +187,7 @@ export function createMcpServer(defaultCwd: string): McpServer {
     onclose?.();
   };
 
-  tool('blame_record', 'Record that this agent session produced the current uncommitted changes (or a commit), for `reviewal blame`.', {
+  tool('blame_record', 'Record that this agent session produced the current uncommitted changes (or a commit), for `gloss blame`.', {
     ...repoArg, commit: z.string().optional(), prompt_summary: z.string().optional().describe('One-line summary of the user request'),
     paths: z.array(z.string()).optional(),
   }, async (a) => {

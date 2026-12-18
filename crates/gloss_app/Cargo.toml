@@ -1,0 +1,26 @@
+[package]
+name = "gloss_app"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Gloss: a local-first, review-only workspace for agent-written code, built on GPUI."
+
+[[bin]]
+name = "gloss"
+path = "src/main.rs"
+
+[dependencies]
+futures = "0.3"
+giallo = { version = "0.3.1", features = ["dump"] }
+gpui = "0.2"
+log.workspace = true
+lucide-icons = "1.14"
+pulldown-cmark = "0.13"
+regex.workspace = true
+gloss_core = { path = "../gloss_core" }
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
