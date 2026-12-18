@@ -50,7 +50,8 @@ These are what CI runs, on macOS and Windows for Rust and on Linux for the CLI:
 
 ```sh
 cargo fmt --all --check
-scripts/check-line-budget.sh          # no Rust file over 3000 lines
+scripts/check-line-budget.sh          # no Rust file over the line budget the script sets
+scripts/check-upstream-references.sh  # GPUI's publisher is named only in THIRD_PARTY_NOTICES.md
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 (cd cli && npm run check)             # typecheck and every test
