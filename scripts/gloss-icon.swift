@@ -1,6 +1,5 @@
-// Draws Gloss's mark, the glint: two slanted strokes, white on black. They are the shine on a
-// glossy surface and the `//` that opens a comment, which is what a gloss is: a note beside the
-// text. Writes every icon the app uses:
+// Draws Gloss's mark, the bead: a white disc with one curved highlight, gloss as shine.
+// Writes every icon the app uses:
 //
 //   swift scripts/gloss-icon.swift
 //
@@ -8,7 +7,7 @@
 //   crates/gloss_app/resources/app-icon{,@2x}.png    Linux
 //   crates/gloss_app/resources/app-icon.ico          Windows
 //
-// Black and white only: a black tile, a long thick stroke and a short thin one.
+// Black and white only: a black tile, a white disc, and the highlight cut out of it in black.
 import AppKit
 
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -28,20 +27,17 @@ func drawMark() {
     color(0x000000).setFill()
     NSBezierPath(roundedRect: NSRect(x: 100, y: 100, width: 824, height: 824), xRadius: 185, yRadius: 185).fill()
 
-    /// A stroke cut level at both ends, leaning right by half its height.
-    func slash(x: CGFloat, bottom: CGFloat, top: CGFloat, width: CGFloat) {
-        let lean = (top - bottom) / 2
-        let path = NSBezierPath()
-        path.move(to: NSPoint(x: x, y: bottom))
-        path.line(to: NSPoint(x: x + width, y: bottom))
-        path.line(to: NSPoint(x: x + width + lean, y: top))
-        path.line(to: NSPoint(x: x + lean, y: top))
-        path.close()
-        color(0xffffff).setFill()
-        path.fill()
-    }
-    slash(x: 300, bottom: 292, top: 732, width: 116)
-    slash(x: 556, bottom: 372, top: 612, width: 60)
+    let centre = NSPoint(x: 512, y: 512)
+    color(0xffffff).setFill()
+    NSBezierPath(ovalIn: NSRect(x: centre.x - 262, y: centre.y - 262, width: 524, height: 524)).fill()
+
+    // The highlight: a round-ended arc in the upper left, following the disc's edge.
+    let highlight = NSBezierPath()
+    highlight.appendArc(withCenter: centre, radius: 143, startAngle: 98, endAngle: 172)
+    highlight.lineWidth = 58
+    highlight.lineCapStyle = .round
+    color(0x000000).setStroke()
+    highlight.stroke()
 }
 
 func png(pixels: Int) -> Data {
