@@ -71,6 +71,16 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-features
 
+  repository:
+    name: Repository checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+
+      - name: No upstream editor references
+        run: ./scripts/check-upstream-references.sh
+
   cli:
     name: CLI (Node)
     runs-on: ubuntu-latest
