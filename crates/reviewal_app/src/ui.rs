@@ -141,6 +141,7 @@ pub fn chip(
         )
 }
 
+/// How much a button stands out.
 #[derive(Clone, Copy, PartialEq)]
 pub enum ButtonStyle {
     /// No border until hovered.
@@ -151,6 +152,7 @@ pub enum ButtonStyle {
     Filled(Hsla),
 }
 
+/// A button being described, before it is rendered.
 pub struct ButtonSpec {
     pub id: SharedString,
     pub label: SharedString,

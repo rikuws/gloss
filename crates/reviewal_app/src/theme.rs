@@ -14,6 +14,7 @@ pub const NON_TEXT_MIN: f32 = 3.0;
 pub const UI_FONT: &str = "Geist";
 pub const MONO_FONT: &str = "Geist Mono";
 
+/// The colours of code.
 #[derive(Clone, Debug)]
 pub struct Syntax {
     pub comment: Hsla,
@@ -29,6 +30,7 @@ pub struct Syntax {
     pub tag: Hsla,
 }
 
+/// Every colour and font the app draws with, for Night or Day.
 #[derive(Clone, Debug)]
 pub struct Theme {
     pub dark: bool,

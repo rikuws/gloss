@@ -20,6 +20,7 @@ use model::Model;
 
 const LINE_HEIGHT: f32 = 20.;
 
+/// What a text input tells its owner.
 pub enum InputEvent {
     Submit,
     /// Shift-Enter in a single-line input (e.g. "previous match").
@@ -28,6 +29,7 @@ pub enum InputEvent {
     Changed,
 }
 
+/// A text field: single-line or wrapping, with selection and input-method composition.
 pub struct TextInput {
     model: Model,
     placeholder: SharedString,

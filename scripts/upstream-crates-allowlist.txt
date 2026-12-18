@@ -1,0 +1,18 @@
+# Crates from GPUI's publisher that Cargo.lock may contain. See THIRD_PARTY_NOTICES.md.
+gpui
+gpui-macros
+gpui_collections
+gpui_derive_refineable
+gpui_http_client
+gpui_media
+gpui_perf
+gpui_refineable
+gpui_semantic_version
+gpui_sum_tree
+gpui_util
+gpui_util_macros
+zed-async-tar
+zed-font-kit
+zed-reqwest
+zed-scap
+zed-xim

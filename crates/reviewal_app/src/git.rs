@@ -26,6 +26,7 @@ impl ReviewBase {
     }
 }
 
+/// A file that differs from the review base.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChangedFile {
     pub path: String,

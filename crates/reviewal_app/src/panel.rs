@@ -39,6 +39,7 @@ actions!(
     ]
 );
 
+/// What the review panel asks its workspace to do.
 pub enum PanelEvent {
     OpenStep(StepRef),
     OpenFile(String),
@@ -52,6 +53,7 @@ enum NavItem {
     Tree(usize),
 }
 
+/// The side panel: walkthrough steps above the file tree.
 pub struct ReviewPanel {
     review: Entity<RepoReview>,
     focus: FocusHandle,

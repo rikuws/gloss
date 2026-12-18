@@ -1,19 +1,26 @@
-//! Event schema v1, shared with the TypeScript tools (`src/schema.ts` in Reviewal).
+//! Event schema v1, shared with the TypeScript tools (`cli/src/schema.ts`).
 
 use crate::anchor::Anchor;
 use serde::{Deserialize, Serialize};
 
+/// The version written into every event. Events with a later version are skipped on read.
 pub const SCHEMA_VERSION: u32 = 1;
+/// The revision name that stands for the working tree (uncommitted files).
 pub const WORKTREE: &str = "WORKTREE";
 
+/// What kind of author wrote an event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ActorKind {
+    /// A coding agent, named by its CLI (`claude-code`, `copilot-cli`, `codex`).
     Agent,
+    /// A person, named by `git config user.name`.
     Human,
+    /// A GitHub user whose review comment was imported.
     Github,
 }
 
+/// Who wrote an event, and for an agent optionally which session and model.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Actor {
     pub kind: ActorKind,
@@ -24,24 +31,33 @@ pub struct Actor {
     pub model: Option<String>,
 }
 
+/// How much a note matters, least to most.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
+    /// Context the reviewer should know.
     Info,
+    /// An improvement that is not a problem.
     Suggestion,
+    /// A likely problem.
     Warning,
+    /// Must be fixed before the change lands.
     Blocker,
 }
 
+/// A pair of revisions a note or walkthrough was written against; either may be [`WORKTREE`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RevRange {
     pub from: String,
     pub to: String,
 }
 
+/// What an event does. Serialised as `type` (for example `annotation.add`) and `payload`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "payload")]
 pub enum EventBody {
+    /// A new note on the anchored lines. `origin` names the GitHub comment it was imported from,
+    /// so the same comment is not imported twice.
     #[serde(rename = "annotation.add", rename_all = "camelCase")]
     AnnotationAdd {
         annotation_id: String,
@@ -53,6 +69,7 @@ pub enum EventBody {
         #[serde(skip_serializing_if = "Option::is_none", default)]
         origin: Option<String>,
     },
+    /// A reply in a note's thread.
     #[serde(rename = "annotation.reply", rename_all = "camelCase")]
     AnnotationReply {
         annotation_id: String,
@@ -60,14 +77,17 @@ pub enum EventBody {
         #[serde(skip_serializing_if = "Option::is_none", default)]
         origin: Option<String>,
     },
+    /// Marks a note resolved.
     #[serde(rename = "annotation.resolve", rename_all = "camelCase")]
     AnnotationResolve {
         annotation_id: String,
         #[serde(skip_serializing_if = "Option::is_none", default)]
         note: Option<String>,
     },
+    /// Opens a resolved note again.
     #[serde(rename = "annotation.reopen", rename_all = "camelCase")]
     AnnotationReopen { annotation_id: String },
+    /// Points at lines without a comment, optionally labelled and grouped.
     #[serde(rename = "highlight.add", rename_all = "camelCase")]
     HighlightAdd {
         highlight_id: String,
@@ -77,6 +97,7 @@ pub enum EventBody {
         #[serde(skip_serializing_if = "Option::is_none", default)]
         group: Option<String>,
     },
+    /// Removes the listed highlights, a group's highlights, or (with neither) all of them.
     #[serde(rename = "highlight.clear", rename_all = "camelCase")]
     HighlightClear {
         #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -84,6 +105,7 @@ pub enum EventBody {
         #[serde(skip_serializing_if = "Option::is_none", default)]
         group: Option<String>,
     },
+    /// Starts a walkthrough of the changes in `range`, optionally limited to `paths`.
     #[serde(rename = "walkthrough.create", rename_all = "camelCase")]
     WalkthroughCreate {
         walkthrough_id: String,
@@ -92,6 +114,7 @@ pub enum EventBody {
         #[serde(skip_serializing_if = "Option::is_none", default)]
         paths: Option<Vec<String>>,
     },
+    /// Adds the next step to a walkthrough.
     #[serde(rename = "walkthrough.step", rename_all = "camelCase")]
     WalkthroughStep {
         walkthrough_id: String,

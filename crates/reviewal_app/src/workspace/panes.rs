@@ -32,6 +32,7 @@ impl TabView {
     }
 }
 
+/// One tab: a file view or the project search.
 pub(super) struct Tab {
     /// Repo-relative for a file; the search tab's is its title.
     pub path: String,
@@ -43,6 +44,7 @@ pub(super) struct Tab {
     _subscription: Subscription,
 }
 
+/// A group of tabs with one of them showing.
 pub(super) struct Pane {
     pub tabs: Vec<Tab>,
     pub active: Option<usize>,

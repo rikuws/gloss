@@ -12,6 +12,7 @@ use std::{
     sync::OnceLock,
 };
 
+/// The agent CLIs Ask knows how to run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentKind {
     Copilot,
@@ -61,6 +62,7 @@ impl AgentKind {
     }
 }
 
+/// An agent CLI found on this machine.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AgentCli {
     pub kind: AgentKind,

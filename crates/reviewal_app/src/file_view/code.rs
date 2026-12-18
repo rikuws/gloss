@@ -20,6 +20,7 @@ pub(super) struct Problem {
     pub message: String,
 }
 
+/// The name the pointer rests on, and what is known about it.
 pub(super) struct CodeHover {
     line: u32,
     word: Range<usize>,

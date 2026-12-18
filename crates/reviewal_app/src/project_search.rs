@@ -14,6 +14,7 @@ pub const MAX_HITS: usize = 400;
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 const MAX_SHOWN_CHARS: usize = 160;
 
+/// One matching line.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hit {
     pub path: String,
