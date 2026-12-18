@@ -90,6 +90,7 @@ actions!(
     ]
 );
 
+/// What a file view asks its workspace to do.
 pub enum FileViewEvent {
     GoToStep(StepRef),
     /// Go to a place the language server named (a definition).
@@ -210,6 +211,8 @@ struct Marker {
     slot: usize,
 }
 
+/// One file of the repository in a tab: read-only code with the diff inline and the review
+/// layer on it.
 pub struct FileView {
     review: Entity<RepoReview>,
     pub path: String,

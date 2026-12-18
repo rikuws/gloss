@@ -197,6 +197,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
+/// A window and everything in it.
 pub struct Workspace {
     review: Option<Entity<RepoReview>>,
     panel: Option<Entity<ReviewPanel>>,

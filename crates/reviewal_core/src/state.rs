@@ -1,9 +1,10 @@
-//! Materialised view of the event log: a port of `src/state.ts`.
+//! Materialised view of the event log: a port of `cli/src/state.ts`.
 
 use crate::anchor::Anchor;
 use crate::schema::{Actor, Event, EventBody, RevRange, Severity};
 use std::collections::{BTreeSet, HashSet};
 
+/// A reply in a note's thread.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reply {
     pub id: String,
@@ -12,12 +13,16 @@ pub struct Reply {
     pub body: String,
 }
 
+/// Whether a note still needs attention.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
+    /// Not resolved yet, or reopened.
     Open,
+    /// Resolved by `resolved_by`.
     Resolved,
 }
 
+/// A note: its anchor, text, severity, status and thread.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Annotation {
     pub id: String,
@@ -33,6 +38,7 @@ pub struct Annotation {
     pub origin: Option<String>,
 }
 
+/// Lines pointed at without a comment.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Highlight {
     pub id: String,
@@ -43,6 +49,7 @@ pub struct Highlight {
     pub group: Option<String>,
 }
 
+/// One step of a walkthrough; `n` counts from 1.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
     pub id: String,
@@ -52,6 +59,7 @@ pub struct Step {
     pub actor: Actor,
 }
 
+/// A numbered tour of a change, in the order its steps were added.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Walkthrough {
     pub id: String,
@@ -73,14 +81,18 @@ pub struct State {
 }
 
 impl State {
+    /// The note with exactly this id.
     pub fn annotation(&self, id: &str) -> Option<&Annotation> {
         self.annotations.iter().find(|a| a.id == id)
     }
+    /// The notes that are not resolved, in the order they were added.
     pub fn open_annotations(&self) -> impl Iterator<Item = &Annotation> {
         self.annotations.iter().filter(|a| a.status == Status::Open)
     }
 }
 
+/// Replay `events` into the current review. Events are applied in timestamp order (then id),
+/// whatever order the log holds them in, and ones that refer to something unknown are ignored.
 pub fn reduce(events: &[Event]) -> State {
     let mut sorted: Vec<&Event> = events.iter().collect();
     // Same order as TS: timestamp, then id (ids are time-sortable and unique).

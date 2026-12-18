@@ -1,4 +1,4 @@
-//! Secret redaction. Byte-for-byte port of `src/redact.ts` (the TypeScript reference); the shared
+//! Secret redaction. Byte-for-byte port of `cli/src/redact.ts` (the TypeScript reference); the shared
 //! vectors in `cli/test/vectors/core-v1.json` keep the two in lockstep.
 //!
 //! The Rust `regex` crate has no look-around or back-references, so the two rules that use them in
@@ -7,6 +7,7 @@
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
 
+/// What a secret is replaced with.
 pub const REDACTED: &str = "[REDACTED]";
 
 const SECRET_NAME: &str = r"[A-Za-z0-9_]*(?:secret|passwd|password|api[_-]?key|access[_-]?key|auth[_-]?token|private[_-]?key)[A-Za-z0-9_]*";
@@ -184,6 +185,7 @@ pub fn redact_lines<S: AsRef<str>>(lines: &[S]) -> Vec<String> {
         .collect()
 }
 
+/// Whether [`redact`] would change `text`.
 pub fn contains_secret(text: &str) -> bool {
     redact(text) != text
 }

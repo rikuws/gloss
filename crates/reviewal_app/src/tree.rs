@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+/// One visible row of the file tree.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TreeRow {
     /// Repo-relative path with unix separators.

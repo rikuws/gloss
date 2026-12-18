@@ -23,6 +23,7 @@ use std::time::Duration;
 const DEBOUNCE: Duration = Duration::from_millis(220);
 const GUTTER: f32 = 56.;
 
+/// What the search tab asks its workspace to do.
 pub enum SearchEvent {
     /// Open `path` (repo-relative) with `line` (1-based) in view.
     Open { path: String, line: u32 },
@@ -56,6 +57,7 @@ enum Progress {
     },
 }
 
+/// The project search tab.
 pub struct SearchView {
     review: Entity<RepoReview>,
     query: Entity<TextInput>,

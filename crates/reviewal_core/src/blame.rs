@@ -1,5 +1,5 @@
-//! Agent blame: port of `src/blame.ts`. Which agent session produced each line of a file:
-//!  - committed lines: `git blame --porcelain` (against the editor buffer via `--contents -`),
+//! Agent blame: port of `cli/src/blame.ts`. Which agent session produced each line of a file:
+//!  - committed lines: `git blame --porcelain` (against unsaved text via `--contents -`),
 //!    then `refs/notes/reviewal/blame` records on that commit (path + line ranges)
 //!  - uncommitted lines: hashes in `<git-common-dir>/reviewal/blame-pending.jsonl`
 //!    (`sha256(normalize(line))[..16]`, same as `lineHash` in TS)
@@ -13,6 +13,7 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+/// The git notes ref that holds blame records, one note per commit.
 pub const BLAME_REF: &str = "refs/notes/reviewal/blame";
 
 /// One record from the blame notes (a JSON line written by `reviewal blame record/attach`).
@@ -31,6 +32,7 @@ pub struct BlameRecord {
     pub ranges: Vec<(u32, u32)>,
 }
 
+/// The agent session a line is credited to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Attribution {
     pub agent: String,
@@ -42,6 +44,7 @@ pub struct Attribution {
     pub commit: Option<String>,
 }
 
+/// One line of a file: the commit it came from and, when an agent wrote it, which one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlameLine {
     /// 1-based line in the given contents.
@@ -61,6 +64,8 @@ struct PendingRecord {
     files: HashMap<String, Vec<String>>,
 }
 
+/// The key a pending (uncommitted) blame record stores for a line: the first 16 hex digits of
+/// SHA-256 over the normalised line. Never the line itself.
 pub fn line_hash(line: &str) -> String {
     let digest = Sha256::digest(normalize(line).as_bytes());
     digest.iter().take(8).map(|b| format!("{b:02x}")).collect()

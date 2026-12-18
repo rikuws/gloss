@@ -24,6 +24,7 @@ type Pending = Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, String>>>>>;
 /// Something the server said without being asked: (method, params).
 pub type Notification = (String, Value);
 
+/// A running language server process.
 pub struct Server {
     stdin: Arc<Mutex<ChildStdin>>,
     pending: Pending,

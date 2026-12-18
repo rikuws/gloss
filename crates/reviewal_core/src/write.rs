@@ -1,4 +1,4 @@
-//! Creating events from the IDE (resolve, reopen, reply), in exactly the format the TypeScript tools
+//! Creating events from the app (resolve, reopen, reply), in exactly the format the TypeScript tools
 //! write: ids are `<prefix><9 base36 ms><3 base36 seq><8 hex>`, timestamps are JavaScript
 //! `toISOString()` (UTC, milliseconds, `Z`).
 
@@ -62,6 +62,7 @@ pub fn now_iso() -> String {
     iso_from_millis(d.as_millis() as i64)
 }
 
+/// Milliseconds since the Unix epoch as JavaScript's `toISOString()` writes them.
 pub fn iso_from_millis(ms: i64) -> String {
     let secs = ms.div_euclid(1000);
     let millis = ms.rem_euclid(1000);
@@ -86,7 +87,7 @@ pub fn iso_from_millis(ms: i64) -> String {
     )
 }
 
-/// The human reviewing in the IDE, as `git config user.name` (like the TS `resolveActor`).
+/// The human reviewing in the app, as `git config user.name` (like the TS `resolveActor`).
 pub fn human_actor(repo_root: &Path) -> Actor {
     let name = Command::new("git")
         .args(["config", "--get", "user.name"])
@@ -114,6 +115,7 @@ pub fn human_actor(repo_root: &Path) -> Actor {
     }
 }
 
+/// A new event by `actor`, with a fresh id and the current time.
 pub fn event(actor: &Actor, body: EventBody) -> Event {
     Event {
         v: SCHEMA_VERSION,
@@ -125,6 +127,7 @@ pub fn event(actor: &Actor, body: EventBody) -> Event {
 }
 
 impl EventStore {
+    /// Append an event that resolves the note.
     pub fn resolve(&self, actor: &Actor, annotation_id: &str) -> anyhow::Result<()> {
         self.append(&[event(
             actor,
@@ -135,6 +138,7 @@ impl EventStore {
         )])
     }
 
+    /// Append an event that reopens the note.
     pub fn reopen(&self, actor: &Actor, annotation_id: &str) -> anyhow::Result<()> {
         self.append(&[event(
             actor,
@@ -144,6 +148,7 @@ impl EventStore {
         )])
     }
 
+    /// Append a reply to the note's thread. An empty reply is an error.
     pub fn reply(&self, actor: &Actor, annotation_id: &str, body: &str) -> anyhow::Result<()> {
         anyhow::ensure!(!body.trim().is_empty(), "reply is empty");
         self.append(&[event(
