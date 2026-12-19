@@ -1,5 +1,5 @@
 //! The window: a review tool, not an editor with extras.
-//!  - title bar: the review bar (Δ, what is being reviewed, head → base, step progress)
+//!  - title bar: the review bar (the mark, what is being reviewed, head → base, step progress)
 //!  - left: the review panel (walkthrough and files)
 //!  - centre: tabs of read-only files with the review layer on them
 //!  - status bar: open notes and severities, the agent that is answering, and the keys that move
@@ -15,8 +15,8 @@ use crate::review::{RepoReview, ReviewEvent, StepRef};
 use crate::settings::{settings, MAX_PANEL_WIDTH, MIN_PANEL_WIDTH};
 use crate::theme::{readable, theme, Theme, NON_TEXT_MIN, TEXT_MIN};
 use crate::ui::{
-    button, h_flex, icon, icon_button, key_label, label, menu_item, menu_separator, readout, small,
-    tooltip, v_flex, ButtonStyle, Icon,
+    button, h_flex, icon, icon_button, key_label, label, mark, menu_item, menu_separator, readout,
+    small, tooltip, v_flex, ButtonStyle, Icon,
 };
 use gloss_core::{resolve_anchor, schema::Severity, PreparedText};
 use gpui::prelude::*;

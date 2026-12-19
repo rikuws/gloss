@@ -46,7 +46,7 @@ pub struct Theme {
     pub text: Hsla,
     pub muted: Hsla,
     pub placeholder: Hsla,
-    /// The one signal colour: the Δ and the single primary action on screen.
+    /// The one signal colour: the single primary action on screen.
     pub signal: Hsla,
     pub hover: Hsla,
     pub selected: Hsla,

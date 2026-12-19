@@ -6,7 +6,10 @@
 use crate::theme::{blend, readable, theme, Theme, NON_TEXT_MIN, TEXT_MIN};
 use gloss_core::{Actor, ActorKind};
 use gpui::prelude::*;
-use gpui::{div, px, AnyView, App, Div, FontWeight, Hsla, SharedString, Stateful, Window};
+use gpui::{
+    canvas, div, fill, point, px, AnyView, App, Div, FontWeight, Hsla, PathBuilder, Pixels, Point,
+    SharedString, Stateful, Window,
+};
 
 pub use lucide_icons::Icon;
 
@@ -24,6 +27,41 @@ pub fn icon(icon: Icon, size: f32, color: Hsla) -> Div {
         .line_height(px(size))
         .text_color(color)
         .child(icon.unicode().to_string())
+}
+
+/// Gloss's mark, the bead: a disc with one curved highlight cut out of it in the upper left.
+/// The same geometry as the app icon (`scripts/gloss-icon.swift`), without its tile: `color`
+/// fills the disc and `ground`, the surface behind the mark, shows through the highlight.
+pub fn mark(size: f32, color: Hsla, ground: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            window.paint_quad(fill(bounds, color).corner_radii(bounds.size.width / 2.));
+            // The icon's highlight is a round-ended stroke 58 wide along a circle of radius
+            // 143, from 98° to 172°, in a disc of radius 262. Here it is that stroke's outline.
+            let radius = f32::from(bounds.size.width) / 2.;
+            let (arc, half) = (radius * 143. / 262., radius * 29. / 262.);
+            let centre = bounds.center();
+            let at = |distance: f32, degrees: f32| -> Point<Pixels> {
+                let (sin, cos) = degrees.to_radians().sin_cos();
+                point(centre.x + px(distance * cos), centre.y - px(distance * sin))
+            };
+            let radii = |r: f32| point(px(r), px(r));
+            let (outer, inner) = (arc + half, arc - half);
+            let mut path = PathBuilder::fill();
+            path.move_to(at(outer, 98.));
+            path.arc_to(radii(outer), px(0.), false, false, at(outer, 172.));
+            path.arc_to(radii(half), px(0.), false, false, at(inner, 172.));
+            path.arc_to(radii(inner), px(0.), false, true, at(inner, 98.));
+            path.arc_to(radii(half), px(0.), false, false, at(outer, 98.));
+            path.close();
+            if let Ok(path) = path.build() {
+                window.paint_path(path, ground);
+            }
+        },
+    )
+    .size(px(size))
+    .flex_none()
 }
 
 pub fn h_flex() -> Div {
