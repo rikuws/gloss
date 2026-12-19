@@ -52,7 +52,7 @@ Status: ✓ match · ◐ partial · ✗ missing.
 
 | # | Reviewal | Status | Notes |
 | --- | --- | --- | --- |
-| 9 | Review bar: Δ, title, `head → base`, 72×2 progress rule, `2 / 3`, ←, filled "Next step ⌥]" / "Start review" / "Last step" | ✓ | |
+| 9 | Review bar: the mark (Gloss's bead where Reviewal has its Δ), title, `head → base`, 72×2 progress rule, `2 / 3`, ←, filled "Next step ⌥]" / "Start review" / "Last step" | ✓ | |
 | 10 | Next drops to outlined while a question is being written | ✓ | |
 | 11 | Status bar: open notes, blockers, warnings, "Claude answering · 12s", key readout | ✓ | |
 | 12 | Diagnostics in the status bar | ✓ | Error and warning counts; a click lists every problem. |

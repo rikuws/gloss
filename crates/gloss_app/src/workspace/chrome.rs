@@ -4,7 +4,7 @@
 use super::*;
 
 impl Workspace {
-    /// Left: Δ, the review's title (click: the review panel), head → base. Right: progress and steps.
+    /// Left: the mark, the review's title (click: the review panel), head → base. Right: progress and steps.
     pub(super) fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx).clone();
         let mut bar = h_flex()
@@ -20,10 +20,7 @@ impl Workspace {
             .pl(px(if cfg!(target_os = "macos") { 80. } else { 10. }))
             .pr(px(8.))
             .gap(px(8.));
-        let mark = div()
-            .font_weight(FontWeight::BOLD)
-            .text_color(readable(t.signal, t.chrome, TEXT_MIN))
-            .child("Δ");
+        let mark = mark(14., t.text, t.chrome);
         let Some(review) = self.review.as_ref().map(|r| r.read(cx)) else {
             return bar
                 .child(mark)
@@ -167,11 +164,7 @@ impl Workspace {
 
     pub(super) fn render_empty(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx).clone();
-        let mark = div()
-            .text_size(px(28.))
-            .font_weight(FontWeight::BOLD)
-            .text_color(readable(t.signal, t.editor, TEXT_MIN))
-            .child("Δ");
+        let mark = mark(28., t.text, t.editor);
         let body = v_flex().items_center().gap(px(8.)).child(mark);
         let body = match self.review.as_ref().map(|r| r.read(cx)) {
             None => body
