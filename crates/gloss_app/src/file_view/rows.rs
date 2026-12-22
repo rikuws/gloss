@@ -21,7 +21,12 @@ impl FileView {
             &mut note_ribbons,
         );
         cards.extend(step_cards(review, &self.path, &prepared, &mut note_ribbons));
-        cards.sort_by_key(|c| c.place.order());
+        if self.rail_on {
+            // In the rail, top to bottom as their lines are in the file.
+            cards.sort_by_key(|c| (c.seed.start_line, c.seed.end_line, c.step.is_none()));
+        } else {
+            cards.sort_by_key(|c| c.place.order());
+        }
         let ribbons = ribbons(&self.blame, note_ribbons, doc.lines.len());
 
         // A composer whose card is gone (the note was resolved elsewhere, or no longer
@@ -41,8 +46,22 @@ impl FileView {
             .filter(|c| c.host_card.is_none())
             // If the file shrank under an open composer, it stays reachable under the last line.
             .map(|c| c.seed.end_line.clamp(1, (doc.lines.len() as u32).max(1)));
-        let places: Vec<Place> = cards.iter().map(|c| c.place).collect();
+        // With a rail the code keeps its lines to itself: no cards between them.
+        let places: Vec<Place> = if self.rail_on {
+            Vec::new()
+        } else {
+            cards.iter().map(|c| c.place).collect()
+        };
         let rows = layout_rows(doc, &places, own_composer);
+        if cards.len() == self.rail.item_count() {
+            // A streamed answer or a reply changes a card's height.
+            for ix in 0..cards.len() {
+                self.rail.splice(ix..ix + 1, 1);
+            }
+        } else {
+            self.rail.reset(cards.len());
+            self.in_view = None;
+        }
 
         self.cards = cards;
         self.ribbons = ribbons;

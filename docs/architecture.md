@@ -60,7 +60,7 @@ file view, text input, tabs, panes, pickers and scrollbars are this crate's own.
 | `workspace` | The window: review bar, panel, panes of tabs, status bar. |
 | `review` | The live review model. It polls the event log and the working tree, so an agent's new note shows up within a second. |
 | `panel`, `tree` | The review panel: walkthrough steps, changed files, the file tree. |
-| `file_view` | A read-only file with its diff inline and the review layer on it: cards, blame, find, selection, the line menu. |
+| `file_view` | A read-only file with its diff inline and the review layer on it: cards in a rail beside the code with a band to their lines, blame, find, selection, the line menu. |
 | `ask`, `agent_run` | Asking your own agent CLI about lines, and streaming its answer. |
 | `git` | Every question the app asks git, by running `git`. |
 | `intel`, `lsp` | Language servers for hover, definition, references and diagnostics. |

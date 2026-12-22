@@ -1,6 +1,7 @@
 //! A file under review: the whole file with its diff inline, read-only, and the review layer on it.
-//!  - note and step cards directly under the lines they explain: who (glyph, name, model), when,
-//!    the note, replies, and the one action that matters (next step or resolve)
+//!  - note and step cards in a rail beside the code, each joined by a band to the lines it
+//!    explains (between the lines in a narrow pane): who (glyph, name, model), when, the note,
+//!    replies, and the one action that matters (next step or resolve)
 //!  - notes resolved this session collapse to a one-line "Resolved · Reopen" strip
 //!  - a ribbon in the author's colour beside the lines that author wrote
 //!  - removed lines shown in place above what replaced them; nothing paints over the diff colours
@@ -41,6 +42,7 @@ mod doc;
 pub(crate) mod find;
 mod lines;
 mod menu;
+mod rail;
 mod rows;
 mod scrollbar;
 mod selection;
@@ -225,6 +227,11 @@ pub struct FileView {
     /// Author colour slot per line (0-based), for the ribbon.
     ribbons: Vec<Option<usize>>,
     list: ListState,
+    /// The cards beside the code, when the view is wide enough for a rail.
+    rail: ListState,
+    rail_on: bool,
+    /// The card whose lines are on screen: lit in the rail.
+    in_view: Option<usize>,
     /// (code size, line height, soft wrap) the rows were last laid out with.
     metrics: (f32, f32, bool),
     /// How far the code is scrolled sideways, in pixels (always 0 with soft wrap).
@@ -359,6 +366,9 @@ impl FileView {
             cards: Vec::new(),
             ribbons: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, px(600.)),
+            rail: ListState::new(0, ListAlignment::Top, px(600.)),
+            rail_on: true,
+            in_view: None,
             metrics: (
                 theme(cx).code_size,
                 theme(cx).code_line_height,
@@ -750,6 +760,9 @@ impl Render for FileView {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
         self.focused = self.focus.is_focused(window);
+        self.follow_scroll();
+        let rail = self.has_rail().then(|| self.render_rail(&t, cx));
+        let measure = view.clone();
         let shell = v_flex()
             .size_full()
             .bg(t.editor)
@@ -815,44 +828,72 @@ impl Render for FileView {
             Some(_) => shell.child(
                 div()
                     .relative()
+                    .flex()
+                    .flex_row()
                     .flex_1()
                     .min_h_0()
-                    // Sees the wheel before the list does: a sideways scroll stops there.
+                    // How wide the view is decides whether there is room for the rail.
                     .child(
                         canvas(
-                            |_, _, _| (),
-                            move |bounds, _, window, _| {
-                                let view = view;
-                                window.on_mouse_event(
-                                    move |event: &ScrollWheelEvent, phase, _, cx| {
-                                        if phase != DispatchPhase::Capture
-                                            || !bounds.contains(&event.position)
-                                        {
-                                            return;
-                                        }
-                                        let handled = view
-                                            .update(cx, |this, cx| this.scroll_sideways(event, cx))
-                                            .unwrap_or(false);
-                                        if handled {
-                                            cx.stop_propagation();
-                                        }
-                                    },
-                                );
+                            move |bounds, _, cx| {
+                                let width = bounds.size.width;
+                                cx.defer(move |cx| {
+                                    measure
+                                        .update(cx, |this, cx| this.set_width(width, cx))
+                                        .ok();
+                                });
                             },
+                            |_, _, _, _| (),
                         )
                         .absolute()
                         .size_full(),
                     )
                     .child(
-                        list(
-                            self.list.clone(),
-                            cx.processor(|this: &mut Self, ix, window, cx| {
-                                this.render_row(ix, window, cx)
-                            }),
-                        )
-                        .size_full(),
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            // Sees the wheel before the list does: a sideways scroll stops there.
+                            .child(
+                                canvas(
+                                    |_, _, _| (),
+                                    move |bounds, _, window, _| {
+                                        let view = view;
+                                        window.on_mouse_event(
+                                            move |event: &ScrollWheelEvent, phase, _, cx| {
+                                                if phase != DispatchPhase::Capture
+                                                    || !bounds.contains(&event.position)
+                                                {
+                                                    return;
+                                                }
+                                                let handled = view
+                                                    .update(cx, |this, cx| {
+                                                        this.scroll_sideways(event, cx)
+                                                    })
+                                                    .unwrap_or(false);
+                                                if handled {
+                                                    cx.stop_propagation();
+                                                }
+                                            },
+                                        );
+                                    },
+                                )
+                                .absolute()
+                                .size_full(),
+                            )
+                            .child(
+                                list(
+                                    self.list.clone(),
+                                    cx.processor(|this: &mut Self, ix, window, cx| {
+                                        this.render_row(ix, window, cx)
+                                    }),
+                                )
+                                .size_full(),
+                            )
+                            .children(self.render_scrollbar(&t, cx)),
                     )
-                    .children(self.render_scrollbar(&t, cx)),
+                    .children(rail.into_iter().flatten()),
             ),
         }
     }
