@@ -1,5 +1,5 @@
-//! One row of the file: a line of code with its gutter and ribbon, a removed line shown in
-//! place, and the marker above the current step. Also the sideways scroll the rows share.
+//! One row of the file: a line of code with its gutter and ribbon, or a removed line shown in
+//! place. Also the sideways scroll the rows share.
 
 use super::*;
 
@@ -14,7 +14,6 @@ impl FileView {
         match self.rows.get(ix).cloned() {
             Some(Row::Line(n)) => self.render_line(n, &t, cx),
             Some(Row::Removed(hunk, i)) => self.render_removed(hunk, i, &t),
-            Some(Row::Marker) => self.render_marker(&t, cx),
             Some(Row::Card(card)) => self.render_card(card, &t, window, cx),
             Some(Row::Composer) => self.render_composer_block(&t, window, cx),
             None => div().into_any_element(),
@@ -312,36 +311,6 @@ impl FileView {
             .bg(blend(t.deleted.opacity(0.13), t.editor))
             .child(self.gutter(None, None, Some(t.deleted), false, t))
             .child(self.code_cell(code_line_marked(&text, colors, &marks, &[], t), None, None))
-            .into_any_element()
-    }
-
-    /// One row above the current step's first line: "Step 2/3 · <title>" in the author's colour.
-    fn render_marker(&self, t: &Theme, _cx: &mut Context<Self>) -> AnyElement {
-        let Some(m) = &self.marker else {
-            return div().into_any_element();
-        };
-        let accent = t.player(m.slot);
-        h_flex()
-            .h(px(t.code_line_height))
-            .pl(px(self.gutter_width()))
-            .gap(px(8.))
-            .child(div().w(px(16.)).h(px(2.)).flex_none().bg(accent))
-            .child(
-                div()
-                    .font_family(t.mono_font.clone())
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(readable(accent, t.editor, TEXT_MIN))
-                    .flex_none()
-                    .child(format!("Step {}/{}", m.n, m.total)),
-            )
-            .child(
-                small(keep_last_word(&m.title))
-                    .text_color(t.muted)
-                    .whitespace_nowrap()
-                    .overflow_hidden()
-                    .text_ellipsis(),
-            )
             .into_any_element()
     }
 }

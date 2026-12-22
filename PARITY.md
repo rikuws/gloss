@@ -87,7 +87,7 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 31 | Severity bar and chip; current step outlined in the author colour | ✓ | In the rail the outlined card is the one whose lines are on screen (the current step while its lines show). |
 | 32 | Long answers: lead plus "Show full answer · N lines" | ✓ | |
 | 33 | Resolved strip with Reopen | ✓ | |
-| 34 | Step marker row above the current step | ✓ | Only where cards sit between the lines; with the rail a band marks the step's lines instead. |
+| 34 | Step marker row above the current step | ✓ | Deliberately different: no marker row. With the rail a band marks the step's lines. Where cards sit between the lines (a narrow view), a step's card sits above its first line instead of a one-line marker there and the card under its last line, so a long step's explanation is in view when you arrive. |
 | 35 | Author ribbon from agent blame, falling back to note ranges | ✓ | |
 | 36 | Language servers: go to definition, references, hover, diagnostics | ◐ | All four work with a server found on PATH (rust-analyzer, typescript-language-server, pyright, gopls, clangd); a definition in a library outside the folder opens too. Nothing is downloaded, so a server must already be installed. Checked with TypeScript only. |
 | 37 | Inline blame on the cursor line, pop-over with All / Threads / Commits | ✓ | An agent's line names the agent, model and time; any other committed line names the commit's author. Resting on the hint opens the pop-over with All / Threads / Commits. "Open commit" opens the commit's page on the host, not an in-app commit view. |

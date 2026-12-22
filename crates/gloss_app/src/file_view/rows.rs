@@ -20,14 +20,12 @@ impl FileView {
             &self.expanded_replies,
             &mut note_ribbons,
         );
-        let (steps, marker) = step_cards(review, &self.path, &prepared, &mut note_ribbons);
-        cards.extend(steps);
+        cards.extend(step_cards(review, &self.path, &prepared, &mut note_ribbons));
         if self.rail_on {
             // In the rail, top to bottom as their lines are in the file.
-            cards.sort_by_key(|c| (c.seed.start_line, c.end_line, c.step.is_none()));
+            cards.sort_by_key(|c| (c.seed.start_line, c.seed.end_line, c.step.is_none()));
         } else {
-            // Steps before notes when both end on the same line.
-            cards.sort_by_key(|c| (c.end_line, c.step.is_none()));
+            cards.sort_by_key(|c| c.place.order());
         }
         let ribbons = ribbons(&self.blame, note_ribbons, doc.lines.len());
 
@@ -48,12 +46,13 @@ impl FileView {
             .filter(|c| c.host_card.is_none())
             // If the file shrank under an open composer, it stays reachable under the last line.
             .map(|c| c.seed.end_line.clamp(1, (doc.lines.len() as u32).max(1)));
-        // With a rail the code keeps its lines to itself: no cards and no marker row.
-        let rows = if self.rail_on {
-            layout_rows(doc, &[], None, own_composer)
+        // With a rail the code keeps its lines to itself: no cards between them.
+        let places: Vec<Place> = if self.rail_on {
+            Vec::new()
         } else {
-            layout_rows(doc, &cards, marker.as_ref(), own_composer)
+            cards.iter().map(|c| c.place).collect()
         };
+        let rows = layout_rows(doc, &places, own_composer);
         if cards.len() == self.rail.item_count() {
             // A streamed answer or a reply changes a card's height.
             for ix in 0..cards.len() {
@@ -65,7 +64,6 @@ impl FileView {
         }
 
         self.cards = cards;
-        self.marker = marker;
         self.ribbons = ribbons;
         if rows == self.rows {
             // Same structure: only cards can have changed size (a streamed answer, a reply).
@@ -145,7 +143,7 @@ fn note_cards(
                     }
                 })
                 .collect(),
-            end_line: at.end_line,
+            place: Place::Below(at.end_line),
             is_current: false,
             resolved,
             seed: AskSeed {
@@ -161,15 +159,14 @@ fn note_cards(
     cards
 }
 
-/// A card for each walkthrough step on this file, and the marker above the current one.
+/// A card for each walkthrough step on this file, above the step's first line.
 fn step_cards(
     review: &RepoReview,
     path: &str,
     prepared: &PreparedText,
     ribbons: &mut Vec<NoteRibbon>,
-) -> (Vec<Card>, Option<Marker>) {
+) -> Vec<Card> {
     let mut cards = Vec::new();
-    let mut marker = None;
     if let Some(w) = review.walkthrough() {
         let total = w.steps.len();
         for (i, s) in w.steps.iter().enumerate() {
@@ -185,15 +182,6 @@ fn step_cards(
             };
             let is_current = review.current_step.as_ref() == Some(&step);
             let title = s.body.lines().next().unwrap_or("").to_string();
-            if is_current {
-                marker = Some(Marker {
-                    line: at.start_line,
-                    n: i + 1,
-                    total,
-                    title: title.trim_end_matches('.').to_string(),
-                    slot: color_slot(&s.actor),
-                });
-            }
             let (author, model) = byline(&s.actor);
             ribbons.push((color_slot(&s.actor), at.start_line, at.end_line));
             cards.push(Card {
@@ -207,7 +195,7 @@ fn step_cards(
                 severity: None,
                 step: Some((step, total)),
                 replies: Vec::new(),
-                end_line: at.end_line,
+                place: Place::Above(at.start_line),
                 is_current,
                 resolved: false,
                 seed: AskSeed {
@@ -221,7 +209,7 @@ fn step_cards(
             });
         }
     }
-    (cards, marker)
+    cards
 }
 
 /// Ribbons per author colour: real agent blame when known, else the ranges notes cover.
@@ -257,16 +245,11 @@ fn ribbons(
     ribbons
 }
 
-/// Rows: the file top to bottom, removed lines in place, cards under their last line.
-/// `cards` are sorted by their last line; `own_composer` is the line a composer with no host
-/// card sits under.
-fn layout_rows(
-    doc: &Doc,
-    cards: &[Card],
-    marker: Option<&Marker>,
-    own_composer: Option<u32>,
-) -> Vec<Row> {
-    let mut removed_after: HashMap<u32, Vec<usize>> = HashMap::new();
+/// Rows: the file top to bottom, removed lines in place, step cards above their first line
+/// and note cards under their last. `places` are the cards' places, sorted top to bottom;
+/// `own_composer` is the line a composer with no host card sits under.
+fn layout_rows(doc: &Doc, places: &[Place], own_composer: Option<u32>) -> Vec<Row> {
+    let mut removed_after: HashMap<u32, Vec<Row>> = HashMap::new();
     for (ix, h) in doc.hunks.iter().enumerate() {
         if h.removed.is_empty() {
             continue;
@@ -277,33 +260,101 @@ fn layout_rows(
         } else {
             h.new_start.saturating_sub(1)
         };
-        removed_after.entry(after).or_default().push(ix);
+        removed_after
+            .entry(after)
+            .or_default()
+            .extend((0..h.removed.len()).map(|i| Row::Removed(ix, i)));
     }
-    let mut rows: Vec<Row> = Vec::with_capacity(doc.lines.len() + cards.len() + 8);
+    place_rows(doc.lines.len() as u32, &removed_after, places, own_composer)
+}
+
+/// `layout_rows` on plain numbers: `removed_after` are the removed rows that follow each line
+/// (0: before the first).
+fn place_rows(
+    line_count: u32,
+    removed_after: &HashMap<u32, Vec<Row>>,
+    places: &[Place],
+    own_composer: Option<u32>,
+) -> Vec<Row> {
+    let mut rows: Vec<Row> = Vec::with_capacity(line_count as usize + places.len() + 8);
     let mut card_ix = 0usize;
-    let push_removed = |after: u32, rows: &mut Vec<Row>| {
-        for hunk in removed_after.get(&after).into_iter().flatten() {
-            rows.extend((0..doc.hunks[*hunk].removed.len()).map(|i| Row::Removed(*hunk, i)));
+    // Everything that follows `line`, up to the next line: cards under it, then the step that
+    // starts on the next line, which reads before the lines it replaced.
+    let after_line = |line: u32, rows: &mut Vec<Row>, card_ix: &mut usize| {
+        while places
+            .get(*card_ix)
+            .is_some_and(|p| p.order() <= (line + 1, 0))
+        {
+            rows.push(Row::Card(*card_ix));
+            *card_ix += 1;
         }
+        rows.extend(removed_after.get(&line).into_iter().flatten().cloned());
     };
-    push_removed(0, &mut rows);
-    for line in 1..=doc.lines.len() as u32 {
-        if marker.is_some_and(|m| m.line == line) {
-            rows.push(Row::Marker);
-        }
+    after_line(0, &mut rows, &mut card_ix);
+    for line in 1..=line_count {
         rows.push(Row::Line(line));
-        while cards.get(card_ix).is_some_and(|c| c.end_line <= line) {
+        // Notes on this line first, then a composer of its own.
+        while places.get(card_ix).is_some_and(|p| p.order() <= (line, 1)) {
             rows.push(Row::Card(card_ix));
             card_ix += 1;
         }
         if own_composer == Some(line) {
             rows.push(Row::Composer);
         }
-        push_removed(line, &mut rows);
+        after_line(line, &mut rows, &mut card_ix);
     }
-    rows.extend((card_ix..cards.len()).map(Row::Card));
-    if own_composer.is_some() && doc.lines.is_empty() {
+    rows.extend((card_ix..places.len()).map(Row::Card));
+    if own_composer.is_some() && line_count == 0 {
         rows.push(Row::Composer); // the file is empty now: keep the draft reachable
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_step_card_sits_above_its_lines_and_a_note_under_its_own() {
+        let places = [Place::Above(2), Place::Below(3)];
+        let rows = place_rows(4, &HashMap::new(), &places, None);
+        assert_eq!(
+            rows,
+            vec![
+                Row::Line(1),
+                Row::Card(0),
+                Row::Line(2),
+                Row::Line(3),
+                Row::Card(1),
+                Row::Line(4),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_step_card_sits_above_the_lines_its_first_line_replaced() {
+        let removed = HashMap::from([(1, vec![Row::Removed(0, 0), Row::Removed(0, 1)])]);
+        // A note under line 1 and a composer there stay with line 1.
+        let places = [Place::Below(1), Place::Above(2)];
+        let rows = place_rows(2, &removed, &places, Some(1));
+        assert_eq!(
+            rows,
+            vec![
+                Row::Line(1),
+                Row::Card(0),
+                Row::Composer,
+                Row::Card(1),
+                Row::Removed(0, 0),
+                Row::Removed(0, 1),
+                Row::Line(2),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_step_on_the_first_line_opens_the_file() {
+        let removed = HashMap::from([(0, vec![Row::Removed(0, 0)])]);
+        let rows = place_rows(1, &removed, &[Place::Above(1)], None);
+        assert_eq!(rows, vec![Row::Card(0), Row::Removed(0, 0), Row::Line(1)]);
+    }
 }
