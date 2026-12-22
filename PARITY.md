@@ -83,11 +83,11 @@ Status: ✓ match · ◐ partial · ✗ missing.
 | 27 | Whole file, read-only, with the diff against the base inline | ✓ | Removed lines sit above what replaced them. |
 | 28 | Word-level diff inside changed lines | ✓ | For hunks that replace up to five lines one for one; larger hunks stay whole lines. |
 | 29 | Syntax colours in the Gloss palette | ◐ | Same palette, but TextMate grammars instead of tree-sitter, so some tokens differ. |
-| 30 | Note and step cards: avatar, author, model, chips, time, Markdown body, replies | ✓ | |
-| 31 | Severity bar and chip; current step outlined in the author colour | ✓ | |
+| 30 | Note and step cards: avatar, author, model, chips, time, Markdown body, replies | ✓ | The same cards, but in a rail beside the code and not between its lines: see "Decisions". In a view narrower than 900 px they sit between the lines as in Reviewal. |
+| 31 | Severity bar and chip; current step outlined in the author colour | ✓ | In the rail the outlined card is the one whose lines are on screen (the current step while its lines show). |
 | 32 | Long answers: lead plus "Show full answer · N lines" | ✓ | |
 | 33 | Resolved strip with Reopen | ✓ | |
-| 34 | Step marker row above the current step | ✓ | |
+| 34 | Step marker row above the current step | ✓ | Only where cards sit between the lines; with the rail a band marks the step's lines instead. |
 | 35 | Author ribbon from agent blame, falling back to note ranges | ✓ | |
 | 36 | Language servers: go to definition, references, hover, diagnostics | ◐ | All four work with a server found on PATH (rust-analyzer, typescript-language-server, pyright, gopls, clangd); a definition in a library outside the folder opens too. Nothing is downloaded, so a server must already be installed. Checked with TypeScript only. |
 | 37 | Inline blame on the cursor line, pop-over with All / Threads / Commits | ✓ | An agent's line names the agent, model and time; any other committed line names the commit's author. Resting on the hint opens the pop-over with All / Threads / Commits. "Open commit" opens the commit's page on the host, not an in-app commit view. |
@@ -124,6 +124,11 @@ Status: ✓ match · ◐ partial · ✗ missing.
 - **Names** (Riku, 2026-12-18): the app is called Gloss: crates, binary, CLI, bundle, folders and
   the `GLOSS_*` variables. Data and commands under the Reviewal and LocalDelta names carry over.
   The icon is black and white. Renaming the repository is Riku's to do at the end.
+- **Notes rail** (Riku, 2026-12-22): a deliberate difference from Reviewal. Step and note cards
+  sit in a rail to the right of the code, so a long explanation no longer pushes away the code
+  it explains. The rail follows the code: the card whose lines are on screen is outlined and
+  brought to the top, and a curved band joins each card to its lines, as merge tools join the
+  two sides of a change. A new question (⌥A) still opens under the selected lines.
 
 ## How to measure a round
 

@@ -333,7 +333,9 @@ impl FileView {
             )
             // The thread is a card under these lines: bring it into view.
             .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(row) = this.rows.iter().position(|r| *r == Row::Card(ix)) {
+                if this.has_rail() {
+                    this.rail.scroll_to_reveal_item(ix);
+                } else if let Some(row) = this.rows.iter().position(|r| *r == Row::Card(ix)) {
                     this.list.scroll_to_reveal_item(row);
                 }
                 this.blame_hover = None;

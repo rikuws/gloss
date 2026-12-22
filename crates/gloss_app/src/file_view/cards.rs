@@ -222,13 +222,24 @@ impl FileView {
         // Hairline cards on the elevated surface, no tints. The current step is outlined in its
         // author's colour; a note's severity is a 2px bar on its leading edge.
         let surface = t.elevated;
-        let border = if card.is_current { accent } else { t.border };
+        // In the rail the lit card is the one whose lines are on screen.
+        let rail = self.has_rail();
+        let lit = if rail {
+            self.in_view == Some(card_ix)
+        } else {
+            card.is_current
+        };
+        let border = match (lit, rail) {
+            (true, _) => accent,
+            (false, true) => t.border_variant,
+            (false, false) => t.border,
+        };
         let has_composer = self
             .composer
             .as_ref()
             .is_some_and(|c| c.host_card.as_deref() == Some(card.id.as_str()));
 
-        let header = Self::render_card_header(card, t, cx);
+        let header = Self::render_card_header(card, rail, t, cx);
         let severity_bar = severity_look(card.severity, t).map(|(_, tone, _)| tone);
 
         let mut body = v_flex().gap(px(8.)).child(markdown(&card.body, cx));
@@ -244,10 +255,7 @@ impl FileView {
 
         let actions = self.render_card_actions(card, has_composer, t, cx);
 
-        div()
-            .pl(px(self.gutter_width()))
-            .pr(px(24.))
-            .py(px(2.))
+        self.card_frame()
             .child(
                 div()
                     .flex()
@@ -280,7 +288,7 @@ impl FileView {
 
     /// Who, with what model, what kind of note, when: one line, metadata as mono readouts.
     /// In a narrow pane the line wraps instead of running out of the card.
-    fn render_card_header(card: &Card, t: &Theme, cx: &App) -> Div {
+    fn render_card_header(card: &Card, rail: bool, t: &Theme, cx: &App) -> Div {
         let accent = t.player(card.slot);
         let surface = t.elevated;
         let (ago, exact) = when(&card.created_at);
@@ -303,7 +311,18 @@ impl FileView {
         if let Some((text, tone, glyph)) = severity_look(card.severity, t) {
             header = header.child(chip(text, tone, Some(glyph), surface, true, cx));
         }
-        header = header.child(div().flex_1()).child(
+        // Beside the code a card is no longer under its lines: its second line says which
+        // they are, and the rail is too narrow to keep the time on the first.
+        let lines = match (card.seed.start_line, card.seed.end_line) {
+            (a, b) if a == b => format!("line {a}"),
+            (a, b) => format!("lines {a}–{b}"),
+        };
+        header = if rail {
+            header.child(div().w_full()).child(readout(lines, cx))
+        } else {
+            header.child(div().flex_1())
+        };
+        header = header.child(
             div()
                 .id(gpui::SharedString::from(format!("when-{}", card.id)))
                 .child(readout(ago, cx))
@@ -450,10 +469,7 @@ impl FileView {
     ) -> AnyElement {
         let first = card.body.lines().next().unwrap_or("").to_string();
         let (review, id) = (self.review.clone(), card.id.clone());
-        div()
-            .pl(px(self.gutter_width()))
-            .pr(px(24.))
-            .py(px(2.))
+        self.card_frame()
             .child(
                 h_flex()
                     .max_w(px(CARD_MAX_WIDTH))

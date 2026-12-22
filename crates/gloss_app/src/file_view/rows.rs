@@ -22,8 +22,13 @@ impl FileView {
         );
         let (steps, marker) = step_cards(review, &self.path, &prepared, &mut note_ribbons);
         cards.extend(steps);
-        // Steps before notes when both end on the same line.
-        cards.sort_by_key(|c| (c.end_line, c.step.is_none()));
+        if self.rail_on {
+            // In the rail, top to bottom as their lines are in the file.
+            cards.sort_by_key(|c| (c.seed.start_line, c.end_line, c.step.is_none()));
+        } else {
+            // Steps before notes when both end on the same line.
+            cards.sort_by_key(|c| (c.end_line, c.step.is_none()));
+        }
         let ribbons = ribbons(&self.blame, note_ribbons, doc.lines.len());
 
         // A composer whose card is gone (the note was resolved elsewhere, or no longer
@@ -43,7 +48,21 @@ impl FileView {
             .filter(|c| c.host_card.is_none())
             // If the file shrank under an open composer, it stays reachable under the last line.
             .map(|c| c.seed.end_line.clamp(1, (doc.lines.len() as u32).max(1)));
-        let rows = layout_rows(doc, &cards, marker.as_ref(), own_composer);
+        // With a rail the code keeps its lines to itself: no cards and no marker row.
+        let rows = if self.rail_on {
+            layout_rows(doc, &[], None, own_composer)
+        } else {
+            layout_rows(doc, &cards, marker.as_ref(), own_composer)
+        };
+        if cards.len() == self.rail.item_count() {
+            // A streamed answer or a reply changes a card's height.
+            for ix in 0..cards.len() {
+                self.rail.splice(ix..ix + 1, 1);
+            }
+        } else {
+            self.rail.reset(cards.len());
+            self.in_view = None;
+        }
 
         self.cards = cards;
         self.marker = marker;
