@@ -2002,7 +2002,7 @@ dependencies = [
 
 [[package]]
 name = "gloss_app"
-version = "0.1.0"
+version = "0.13.0"
 dependencies = [
  "futures",
  "giallo",
@@ -2018,7 +2018,7 @@ dependencies = [
 
 [[package]]
 name = "gloss_core"
-version = "0.1.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "log",

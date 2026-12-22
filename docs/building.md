@@ -91,4 +91,4 @@ window manager (GPUI draws nothing without one).
 - Third-party code and assets are listed in `THIRD_PARTY_NOTICES.md`. Add to it when you add a
   dependency that ships in the app.
 
-Releases are built on a Mac: see `crates/gloss_app/RELEASING.md`.
+Releases are built by GitHub Actions, or on a Mac: see `crates/gloss_app/RELEASING.md`.

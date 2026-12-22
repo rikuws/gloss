@@ -1,0 +1,202 @@
+name: Release
+
+# Builds Gloss with scripts/release-gloss and publishes it as a GitHub release.
+#
+#   push a tag v<version>      builds that commit, signs, notarizes, publishes
+#   Run workflow (Actions tab) the same for the chosen branch; the release creates the tag
+#   pull request               when the release scripts change: an ad hoc signed dry run,
+#                              kept as a workflow artifact and never published
+#
+# See crates/gloss_app/RELEASING.md for the secrets it needs.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, such as 0.13.0. It must be the version in Cargo.toml.
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/bundle-gloss
+      - scripts/release-gloss
+      - scripts/lib/**
+      - crates/gloss_app/resources/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  macos:
+    name: macOS app
+    runs-on: macos-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+
+      - name: Work out the version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+
+          cargo_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          case "$GITHUB_EVENT_NAME" in
+            push) version="${GITHUB_REF_NAME#v}"; publish=true ;;
+            workflow_dispatch) version="${INPUT_VERSION#v}"; publish=true ;;
+            *) version="$cargo_version"; publish=false ;;
+          esac
+
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$version' is not a version like 0.13.0."
+            exit 1
+          fi
+          if [[ "$version" != "$cargo_version" ]]; then
+            echo "::error::Releasing $version, but Cargo.toml says $cargo_version. Set the workspace version first, so that 'gloss --version' agrees with the release."
+            exit 1
+          fi
+          # A release started by hand creates its tag, so the tag must be free.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] &&
+            git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "::error::The tag v$version already exists."
+            exit 1
+          fi
+
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "publish=$publish" >>"$GITHUB_OUTPUT"
+
+      - name: Check the signing secrets
+        if: steps.version.outputs.publish == 'true'
+        env:
+          REMISS_DEVELOPER_ID_CERTIFICATE_BASE64: ${{ secrets.REMISS_DEVELOPER_ID_CERTIFICATE_BASE64 }}
+          REMISS_DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.REMISS_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          REMISS_APPLE_ID: ${{ secrets.REMISS_APPLE_ID }}
+          REMISS_APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.REMISS_APPLE_APP_SPECIFIC_PASSWORD }}
+          REMISS_APPLE_TEAM_ID: ${{ secrets.REMISS_APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+
+          missing=()
+          for name in \
+            REMISS_DEVELOPER_ID_CERTIFICATE_BASE64 \
+            REMISS_DEVELOPER_ID_CERTIFICATE_PASSWORD \
+            REMISS_APPLE_ID \
+            REMISS_APPLE_APP_SPECIFIC_PASSWORD \
+            REMISS_APPLE_TEAM_ID; do
+            [[ -n "${!name:-}" ]] || missing+=("$name")
+          done
+          if ((${#missing[@]})); then
+            echo "::error::Missing repository secret(s): ${missing[*]}"
+            exit 1
+          fi
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9
+        with:
+          toolchain: 1.94.0
+
+      - name: Ensure Metal toolchain
+        run: |
+          xcrun -sdk macosx metal -v >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+          xcrun -sdk macosx metal -v
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+        with:
+          cache-bin: false
+          prefix-key: v1-rust-release
+
+      - name: Import the Developer ID certificate
+        if: steps.version.outputs.publish == 'true'
+        env:
+          CERTIFICATE_BASE64: ${{ secrets.REMISS_DEVELOPER_ID_CERTIFICATE_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.REMISS_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.REMISS_APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.REMISS_APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.REMISS_APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+
+          certificate="$RUNNER_TEMP/developer-id-application.p12"
+          keychain="$RUNNER_TEMP/gloss-signing.keychain-db"
+          keychain_password="$(uuidgen)"
+
+          printf '%s' "$CERTIFICATE_BASE64" | base64 --decode >"$certificate"
+
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate" -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          rm "$certificate"
+          security list-keychains -d user -s "$keychain"
+          security default-keychain -s "$keychain"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" \
+            "$keychain" >/dev/null
+          security find-identity -p codesigning -v
+
+          # The profile scripts/release-gloss notarizes with.
+          xcrun notarytool store-credentials gloss \
+            --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD"
+
+      - name: Build the release
+        if: steps.version.outputs.publish == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          GLOSS_BUILD: ${{ github.run_number }}
+          GLOSS_SIGNING: developer-id
+        run: scripts/release-gloss "$VERSION"
+
+      - name: Build a dry run
+        if: steps.version.outputs.publish != 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          GLOSS_SIGNING: adhoc
+          SKIP_NOTARIZE: 1
+        run: scripts/release-gloss "$VERSION"
+
+      - name: Upload the files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gloss-macos
+          path: target/gloss/dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: macos
+    if: needs.macos.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the files
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: gloss-macos
+          path: dist
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.macos.outputs.version }}
+        run: |
+          gh release create "v$VERSION" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Gloss $VERSION" \
+            --generate-notes \
+            --latest

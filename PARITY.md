@@ -111,7 +111,7 @@ Status: ✓ match · ◐ partial · ✗ missing.
 
 | # | Reviewal | Status | Notes |
 | --- | --- | --- | --- |
-| 45 | App icon (the bead, black and white; the reference has the reticle), signed bundle, DMG release from the Mac | ◐ | `scripts/bundle-gloss`, `scripts/release-gloss`, the icon script and its icons are here, pointed at this crate (see `crates/gloss_app/RELEASING.md`). Not run on a Mac yet. |
+| 45 | App icon (the bead, black and white; the reference has the reticle), signed bundle, DMG release from the Mac | ◐ | `scripts/bundle-gloss`, `scripts/release-gloss`, the icon script and its icons are here, pointed at this crate (see `crates/gloss_app/RELEASING.md`). `.github/workflows/release.yml` runs the release script on GitHub and publishes the release, which differs from the reference (released from the Mac only). |
 
 ## Decisions
 
