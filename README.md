@@ -47,7 +47,7 @@ creates the file with every key commented out and opens it.
 - `docs/settings.md`: every setting, the keys, and which language servers are used.
 - `cli/README.md`: the `gloss` command, its MCP and language servers, and what leaves the
   machine.
-- `crates/gloss_app/RELEASING.md`: building, signing and publishing a release from a Mac.
+- `crates/gloss_app/RELEASING.md`: building, signing and publishing a release, from GitHub Actions or a Mac.
 
 ## Privacy
 
