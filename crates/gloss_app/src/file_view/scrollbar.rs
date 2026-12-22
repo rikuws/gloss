@@ -92,7 +92,7 @@ impl FileView {
                 }
                 Row::Removed(..) => Some(t.deleted),
                 Row::Card(card) => self.cards.get(*card).map(|c| t.player(c.slot)),
-                Row::Marker | Row::Composer => None,
+                Row::Composer => None,
             };
             let Some(color) = color else { continue };
             match marks.last_mut() {

@@ -13,10 +13,10 @@ use crate::markdown::{code_line_marked, markdown};
 use crate::review::{byline, color_slot, when, AskSeed, RepoReview, ReviewEvent, StepRef};
 use crate::settings::settings;
 use crate::syntax::{self, LineColors};
-use crate::theme::{blend, readable, theme, Theme, NON_TEXT_MIN, TEXT_MIN};
+use crate::theme::{blend, readable, theme, Theme, NON_TEXT_MIN};
 use crate::ui::{
-    avatar, button, chip, h_flex, icon, icon_button, keep_last_word, key_label, label, menu_item,
-    menu_separator, readout, small, tooltip, v_flex, ButtonStyle, Icon,
+    avatar, button, chip, h_flex, icon, icon_button, key_label, label, menu_item, menu_separator,
+    readout, small, tooltip, v_flex, ButtonStyle, Icon,
 };
 use gloss_core::{
     blame::Attribution, resolve_anchor, schema::Severity, state::Status, Actor, ActorKind,
@@ -133,8 +133,6 @@ enum Row {
     Line(u32),
     /// A line the change removed: (hunk, index in the hunk).
     Removed(usize, usize),
-    /// One row above the current step's first line.
-    Marker,
     Card(usize),
     /// A new question (⌥A) gets its own block under the selected lines.
     Composer,
@@ -152,7 +150,8 @@ struct Card {
     /// (this step, total)
     step: Option<(StepRef, usize)>,
     replies: Vec<ReplyView>,
-    end_line: u32,
+    /// Where the card sits among the file's lines.
+    place: Place,
     is_current: bool,
     /// Resolved during this session: rendered as a one-line strip with Reopen.
     resolved: bool,
@@ -189,12 +188,24 @@ struct Composer {
     _subscription: Subscription,
 }
 
-struct Marker {
-    line: u32,
-    n: usize,
-    total: usize,
-    title: String,
-    slot: usize,
+/// Where a card sits. A step introduces its lines, so it reads before them however many
+/// there are; a note is a remark on its lines, so it follows them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Place {
+    /// Above this line (1-based), and above the lines removed just before it.
+    Above(u32),
+    /// Under this line (1-based).
+    Below(u32),
+}
+
+impl Place {
+    /// Top to bottom in the file.
+    fn order(self) -> (u32, u8) {
+        match self {
+            Place::Above(line) => (line, 0),
+            Place::Below(line) => (line, 1),
+        }
+    }
 }
 
 /// One file of the repository in a tab: read-only code with the diff inline and the review
@@ -211,7 +222,6 @@ pub struct FileView {
     loading: Option<Task<()>>,
     rows: Vec<Row>,
     cards: Vec<Card>,
-    marker: Option<Marker>,
     /// Author colour slot per line (0-based), for the ribbon.
     ribbons: Vec<Option<usize>>,
     list: ListState,
@@ -347,7 +357,6 @@ impl FileView {
             loading: None,
             rows: Vec::new(),
             cards: Vec::new(),
-            marker: None,
             ribbons: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, px(600.)),
             metrics: (
@@ -507,15 +516,23 @@ impl FileView {
         }
         self.set_cursor(Pos::new(line, 0));
         self.settle_revealed_column();
-        if let Some(ix) = self.rows.iter().position(|r| *r == Row::Line(line)) {
+        // A step's card sits above its lines: arriving at the step starts at the card.
+        let step_card = self
+            .cards
+            .iter()
+            .position(|c| c.place == Place::Above(line));
+        if let Some(ix) = step_card.and_then(|c| self.rows.iter().position(|r| *r == Row::Card(c)))
+        {
+            self.list.scroll_to(ListOffset {
+                item_ix: ix,
+                offset_in_item: px(0.),
+            });
+        } else if let Some(ix) = self.rows.iter().position(|r| *r == Row::Line(line)) {
             // Leave a few code lines above for context, but never a whole card.
             let mut top = ix;
             while top > 0
                 && ix - top < 4
-                && matches!(
-                    self.rows[top - 1],
-                    Row::Line(_) | Row::Removed(..) | Row::Marker
-                )
+                && matches!(self.rows[top - 1], Row::Line(_) | Row::Removed(..))
             {
                 top -= 1;
             }
